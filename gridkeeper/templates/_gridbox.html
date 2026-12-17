@@ -1,0 +1,69 @@
+{#
+  Grid box illustration, matching the physical box seen from above with the notch at the top. Which corner each
+  slot number sits in is the box owner's own order (Settings) or the site's (Admin -> Grid Box Layout); by default:
+
+        ( notch )
+      [4]       [1]
+           (o)
+      [3]       [2]
+
+  Slots are rectangular cut-outs with side tabs; the notch and centre hole are true cut-outs.
+  `slots` maps slot number -> {id, sample, status}; `current` is highlighted.
+  With `site_layout=true` it is drawn in the site's order whoever owns it (the admin's layout editor).
+  With `live=true` the figure has an id so page JS can recolour the slots.
+  With `nav=true` occupied slots are links to `?grid=<id>` (the Screening/Acquisition sidebar picker);
+  with `nav='/some/url?x='` they link to that URL + the grid ID instead.
+  With `pick=true` every slot is a target button (the inventory Move panel).
+  A grid stored away from the slot its ID names (it was moved) gets a small arrow marker; the empty slot it
+  left is drawn dashed with an outgoing arrow, and its tooltip says where the grid went (nav links follow it).
+#}
+{% macro gridbox(falcon, box, slots, current=None, live=false, link=false, nav=false, pick=false, site_layout=false) %}
+{% set lay = box_layout(None if site_layout else falcon) %}
+{% set pos = lay.xy %}
+{% set away = moved_away(falcon, box) %}
+<figure class="gridbox" {% if not site_layout %}data-falcon="{{ falcon }}"{% endif %} {% if live %}id="gridbox-live"{% endif %}>
+  <svg viewBox="0 0 200 210" role="img" aria-label="Falcon {{ falcon }}, box {{ box }}{% if current %}, slot {{ current }}{% endif %}. Notch at the top; {{ lay.text }}.">
+    {# the box: a disc (r 96 around 100,110) less the notch (r 23 around 100,18, meeting the rim at x 100 ± 22.968,
+       y 16.788) and the centre hole (r 12); one outlined shape, so the outline follows the notch and hole too #}
+    <path class="gb-body" fill-rule="evenodd" style="fill: {{ box_color(falcon) }}"
+          d="M122.968 16.788A96 96 0 1 1 77.032 16.788A23 23 0 1 0 122.968 16.788Z
+             M112 110A12 12 0 1 0 88 110A12 12 0 1 0 112 110Z"/>
+    {% for n in [1, 2, 3, 4] %}
+      {% set s = slots.get(n) if slots else None %}
+      {% set gone = away.get(n) if not s else None %}
+      {% set x, y = pos[n] %}
+      {% set target = s or (gone if not pick else None) %}
+      {% if target and target.foreign %}{% set target = None %}{% endif %}{# another lab's grid: nothing to open #}
+      {% if nav and target %}<a href="{{ nav if nav is string else '?grid=' }}{{ target.id|urlencode }}" class="gb-link" aria-label="Open {{ target.id }}">{% endif %}
+      <g class="gb-slot {{ 'occupied' if s else ('empty moved-out' if gone else 'empty') }} {{ 'current' if current == n }} {{ 'discarded' if s and s.status == 'Discarded' }} {{ 'pickable' if pick and current != n }}{{ ' foreign' if s and s.foreign }}"
+         data-slot="{{ n }}" data-corner="{{ lay.slots[n - 1] }}" {% if link and (s or gone) and not (s or gone).foreign %}data-inspect="{{ (s or gone).id }}" style="cursor:pointer"{% endif %}
+         {% if pick and current != n %}data-pick="{{ n }}" data-occupant="{{ s.id if s else '' }}" data-occupant-status="{{ s.status if s else '' }}" tabindex="0" role="button"{% endif %}>
+        <title>{% if s and s.foreign %}Slot {{ n }}: {{ s.id or 'occupied' }} (another lab's grid){% elif s %}Slot {{ n }}: {{ s.id }} — {{ s.sample }} ({{ s.status }}){% if s.moved %} · moved here, originally {{ s.home }}{% endif %}{% elif gone %}Slot {{ n }}: empty · {{ gone.id }}{% if gone.sample %} ({{ gone.sample }}){% endif %} was moved to {{ gone.to }}{% else %}Slot {{ n }}: empty{% endif %}</title>
+        <rect x="{{ x - 33 }}" y="{{ y - 3.5 }}" width="66" height="7" rx="2" class="gb-tab"/>
+        <rect x="{{ x - 19 }}" y="{{ y - 14 }}" width="38" height="28" rx="6" class="gb-ring"/>
+        <rect x="{{ x - 19 }}" y="{{ y - 14 }}" width="38" height="28" rx="6" class="gb-fill"
+              {% if s %}style="fill: {{ STATUS_COLORS.get(s.status, '#7f8c8d') }}"{% endif %}/>
+        <text x="{{ x }}" y="{{ y + 7 }}" text-anchor="middle" class="gb-num">{{ n }}</text>
+        {% if s and s.moved %}
+        <g class="gb-moved"><circle cx="{{ x + 17 }}" cy="{{ y - 13 }}" r="7.5"/>
+          <text x="{{ x + 17 }}" y="{{ y - 9.5 }}" text-anchor="middle">↪</text></g>
+        {% elif gone %}
+        <g class="gb-moved gb-moved-out"><circle cx="{{ x + 17 }}" cy="{{ y - 13 }}" r="7.5"/>
+          <text x="{{ x + 17 }}" y="{{ y - 9.5 }}" text-anchor="middle">↗</text></g>
+        {% endif %}
+      </g>
+      {% if nav and target %}</a>{% endif %}
+    {% endfor %}
+    {# Box label written on the box, below the bottom slots: initials-box number #}
+    <text x="100" y="194" text-anchor="middle" class="gb-title"><tspan class="gb-title-f">{{ falcon }}</tspan>-<tspan class="gb-title-b">{{ box }}</tspan></text>
+  </svg>
+  {% set in_puck = puck_of(falcon, box) if not live else None %}
+  {% if in_puck %}
+  {# a box in a puck: named by its label, with where it sits in the puck #}
+  <figcaption>Box <b>{{ falcon }}-{{ box }}</b>{% if current %} · Slot <b class="gb-cur">{{ current }}</b>{% endif %} ·
+    <span class="puck-chip" title="Box {{ falcon }}-{{ box }} is stored in puck {{ in_puck[0] }}, position {{ in_puck[1] }}"><i style="background: {{ puck_color(in_puck[0]) }}"></i>Puck {{ in_puck[0] }}, position {{ in_puck[1] }}</span></figcaption>
+  {% else %}
+  <figcaption>Falcon <b class="gb-falcon">{{ falcon }}</b> · Box <b class="gb-box">{{ box }}</b>{% if current %} · Slot <b class="gb-cur">{{ current }}</b>{% endif %}</figcaption>
+  {% endif %}
+</figure>
+{% endmacro %}

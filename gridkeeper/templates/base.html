@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en"{% if user and user.theme %} data-theme="{{ user.theme }}"{% endif %}{% if user and user.motion == 'reduce' %} data-motion="reduce"{% endif %}>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="csrf-token" content="{{ csrf_token() }}">
+<title>{{ site.name }}</title>
+<link rel="icon" href="{{ url_for('site_logo', v=site.logo_v) if site.logo_v else "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🔬</text></svg>" }}">
+<link rel="stylesheet" href="{{ static_v('style.css') }}">
+<style>:root { --primary: {{ site.accent }}; --primary-fg: {{ site.accent_fg }}; }</style>
+{% if user and user.motion == 'reduce' %}<style>@view-transition { navigation: none; }</style>{% endif %}
+<script src="{{ static_v('app.js') }}" defer></script>
+<script>
+/* Coming back to the same page (a form saved and reloaded it) or moving within one section (Create ↔ Edit): no entry
+   animation, and the scroll position stays where it was. Runs before the first paint. */
+(() => { try {
+  const r = document.referrer ? new URL(document.referrer) : null;
+  if (!r || r.origin !== location.origin) return;
+  const sec = p => p.split('/')[1] || '';
+  const same = r.pathname === location.pathname;
+  if (same || sec(r.pathname) === sec(location.pathname)) document.documentElement.classList.add('calm');
+  const saved = JSON.parse(sessionStorage.getItem('gk-scroll') || 'null');
+  sessionStorage.removeItem('gk-scroll');
+  if (same && saved && saved.path === location.pathname)
+    addEventListener('DOMContentLoaded', () => scrollTo(0, saved.y), {once: true});
+} catch (e) {} })();
+/* The browser is already fading this page in over the last one: the page's own entry animation on top of that would
+   leave it blank halfway through. */
+addEventListener('pagereveal', e => { if (e.viewTransition) document.documentElement.classList.add('vt-in'); });
+addEventListener('pagehide', () => { try {
+  sessionStorage.setItem('gk-scroll', JSON.stringify({path: location.pathname, y: scrollY}));
+} catch (e) {} });
+</script>
+<script src="{{ static_v('nav.js') }}"></script>
+</head>
+<body>
+{% set bp = request.blueprint %}
+<input type="checkbox" id="nav-toggle" aria-label="Menu" aria-controls="sidebar">
+<label for="nav-toggle" class="nav-burger" aria-hidden="true">☰</label>
+<aside class="sidebar" id="sidebar">
+  <a class="brand" href="{{ url_for('home') }}" title="Start screen">{% if site.logo_v %}<img src="{{ url_for('site_logo', v=site.logo_v) }}" alt="" class="brand-logo">{% else %}🔬{% endif %}<span><span class="brand-name">{{ site.name }}</span>{% if site.tagline %}<span class="brand-tag">{{ site.tagline }}</span>{% endif %}</span></a>
+  {# who's signed in: their initials (click for name and email) and the lab they work for #}
+  <div class="who">
+    <button type="button" class="me-chip" popovertarget="me-pop" title="{{ user.name or user.email }}"
+            aria-label="Signed in as {{ user.name or user.email }}"
+            style="background: {{ box_color(user.initials) }}">{{ user.initials }}</button>
+    {% if multi_lab() %}{% set mine = my_labs() %}
+    {% if mine|length > 1 %}
+    <form method="post" action="{{ url_for('set_lab') }}" class="lab-form">
+      <input type="hidden" name="next" value="{{ request.full_path.rstrip('?') }}">
+      <select name="lab" data-autosubmit aria-label="Lab you're working for (new grids go to it)" title="New grids go to this lab">
+        {% for lid, lab in labs().items() if lid in mine %}<option value="{{ lid }}" {{ 'selected' if lid == active_lab() }}>🧪 {{ lab.title }}{{ ' (group admin)' if mine[lid] == 'group_admin' }}</option>{% endfor %}
+      </select>
+    </form>
+    {% elif mine %}{% set lid = mine|first %}
+    <span class="lab-line"{% if mine[lid] == 'group_admin' %} title="You are a group admin of this lab"{% endif %}>🧪 {{ labs()[lid].title }}</span>
+    {% endif %}{% endif %}
+  </div>
+  <div id="person-pop" class="me-pop" popover aria-label="Person"><b class="pp-name"></b><span class="me-email pp-email"></span></div>
+  <div id="me-pop" class="me-pop" popover aria-label="Your account">
+    <b class="me-name">{{ user.name or 'No name yet' }}</b>
+    <span class="me-email">{{ user.email }}</span>
+    <span class="me-meta"><span class="box-chip" style="background: {{ box_color(user.initials) }}">{{ user.initials }}</span>
+      {{ 'Facility admin' if user.role == 'admin' else 'Member' }}{% if multi_lab() %}{% for lid, role in my_labs().items() %} · {{ labs()[lid].title }}{{ ' (group admin)' if role == 'group_admin' }}{% endfor %}{% endif %}</span>
+  </div>
+  <nav class="nav">
+    <div class="nav-label">Navigate Workflow</div>
+    {% if user.role == 'admin' %}<a href="{{ url_for('admin.index') }}" class="{{ 'active' if bp=='admin' }}">🛠️ Admin Control Panel</a>{% endif %}
+    {% if 'group_admin' in my_labs().values() or (multi_lab() and user.role == 'admin') %}<a href="{{ url_for('lab.index') }}" class="{{ 'active' if bp=='lab' }}">🧪 My Lab</a>{% endif %}
+    <a href="{{ url_for('freezing.create') }}" class="{{ 'active' if bp=='freezing' }}">1. Vitrification</a>
+    <a href="{{ url_for('screening.index') }}" class="{{ 'active' if bp=='screening' }}">2. Screening</a>
+    <a href="{{ url_for('acquisition.index') }}" class="{{ 'active' if bp=='acquisition' }}">3. Acquisition/Processing</a>
+    <a href="{{ url_for('inventory.boxes') }}" class="{{ 'active' if request.endpoint == 'inventory.boxes' }}">4. Puck Inventory</a>
+    <a href="{{ url_for('inventory.index') }}" class="{{ 'active' if bp=='inventory' and request.endpoint != 'inventory.boxes' }}">5. Grid Inventory</a>
+    <a href="{{ url_for('analysis.index') }}" class="{{ 'active' if bp=='analysis' }}">6. Conditions Analysis</a>
+  </nav>
+  <script>
+  /* The navigator's highlight, placed under the current page's link before the page is first drawn. Moving between
+     pages, the browser's page transition slides it from the old link to the new one while the page changes. */
+  (() => {
+    const nav = document.currentScript.previousElementSibling, a = nav.querySelector('a.active');
+    const hl = document.createElement('span');
+    hl.className = 'nav-hl'; hl.setAttribute('aria-hidden', 'true');
+    nav.prepend(hl); nav.classList.add('has-hl');
+    if (a) { hl.style.transform = `translateY(${a.offsetTop}px)`; hl.style.height = a.offsetHeight + 'px'; hl.style.opacity = 1; }
+    else hl.classList.add('idle');   // a page outside the workflow (account, history…): the highlight fades, never slides
+  })();
+  </script>
+  <div class="side-page">{% block sidebar %}{% endblock %}</div>{# this page's own sidebar tools: fades between pages #}
+  <div class="sidebar-spacer"></div>
+  <footer class="credit side-foot">
+    <div class="side-about">
+      <span>GridKeeper {{ about.version }}</span>
+      <span><a href="{{ about.source }}" target="_blank" rel="noopener">GitHub</a> · <a href="{{ about.source }}/blob/main/LICENSE" target="_blank" rel="noopener">AGPL-3.0</a></span>
+    </div>
+    <div class="icon-row side-actions" aria-label="Your account">
+      <form method="post" action="{{ url_for('logout') }}"><button class="icon-btn" title="Log out" aria-label="Log out">⏻</button></form>
+      <button type="button" class="icon-btn" popovertarget="settings-pop" title="Settings: theme, motion, password" aria-label="Settings">⚙️</button>
+    </div>
+    {# Settings: a small panel above the gear #}
+    <div id="settings-pop" class="settings-pop" popover aria-label="Settings">
+      <div class="sp-title">⚙️ Settings</div>
+      {% set theme = user.theme or 'system' %}
+      <form method="post" action="{{ url_for('set_theme') }}" class="theme-form">
+        <div class="seg block" role="radiogroup" aria-label="Theme" data-no-fade>
+          {% for t, icon in (('system', '🖥️'), ('light', '☀️'), ('dark', '🌙')) %}
+          <label title="{{ 'Follow your computer’s light or dark setting' if t == 'system' else t|title ~ ' theme' }}"><input type="radio" name="theme" value="{{ t }}" {{ 'checked' if theme == t }}><span>{{ icon }} {{ t|title }}</span></label>
+          {% endfor %}
+        </div>
+      </form>
+      <form method="post" action="{{ url_for('set_name') }}" class="name-form">
+        <label class="sp-label">Your name<input name="name" value="{{ user.name or '' }}" maxlength="80" placeholder="e.g. Ada Example" autocomplete="name"></label>
+      </form>
+      <form method="post" action="{{ url_for('set_motion') }}" class="motion-form">
+        <label class="check" title="No sliding, fading or growing: pages and switches change at once"><input type="checkbox" name="motion" value="reduce" aria-label="Reduce motion" {{ 'checked' if user.motion == 'reduce' }}> Reduce motion</label>
+      </form>
+      {# this person's own slot order, for the boxes named after their initials #}
+      {% set lay = box_layout(user.initials) %}
+      <details class="sp-pw sp-box" name="sp-more">
+        <summary>🧊 My grid box slots</summary>
+        <form method="post" action="{{ url_for('set_box_layout') }}" class="slots-form" data-initials="{{ user.initials }}">
+          <p class="sl-step" aria-live="polite">Where slots 1–4 sit in your boxes ({{ user.initials }}), notch at the top.</p>
+          <div class="sl-box" style="background: {{ box_color(user.initials) }}">
+            {% for c, name in (('TL', 'top left'), ('TR', 'top right'), ('BL', 'bottom left'), ('BR', 'bottom right')) %}
+            <button type="button" class="sl-slot" data-corner="{{ c }}" data-name="{{ name }}" disabled>{{ lay.slots.index(c) + 1 }}</button>
+            {% endfor %}
+          </div>
+          <button type="button" class="btn small block sl-start">✏️ Rearrange Slots</button>
+          <button type="button" class="btn small block sl-reset" {{ 'hidden' if not lay.own }}>Use the Site's Order</button>
+        </form>
+      </details>
+      <details class="sp-pw" name="sp-more">
+        <summary>🔑 Change password</summary>
+        <form method="post" action="{{ url_for('account') }}" class="pw-form">
+          <input name="current_password" type="password" autocomplete="current-password" placeholder="Current password" aria-label="Current password" required>
+          <input name="new_password" type="password" minlength="{{ min_password }}" autocomplete="new-password" placeholder="New password ({{ min_password }}+ characters)" aria-label="New password" required>
+          <input name="confirm_password" type="password" minlength="{{ min_password }}" autocomplete="new-password" placeholder="Repeat new password" aria-label="Repeat new password" required>
+          <button class="btn primary block">Change Password</button>
+        </form>
+      </details>
+    </div>
+  </footer>
+</aside>
+<main class="main">
+  {# a page fetched by a script (to redraw part of it) must not use up the messages meant for the next real page #}
+  {% with msgs = get_flashed_messages(with_categories=true) if request.headers.get('X-Requested-With') != 'fetch' else [] %}
+    {# floating, so a message never pushes the page down; errors stay until closed, the rest fade (app.js) #}
+    {% if msgs %}<div class="flash-stack" role="status" aria-live="polite">
+    {% for cat, m in msgs %}<div class="alert {{ cat }}">{{ m|md }}<button class="x" aria-label="Close" onclick="this.parentNode.remove()">×</button></div>{% endfor %}
+    </div>{% endif %}
+  {% endwith %}
+  {% block content %}{% endblock %}
+</main>
+
+<dialog id="lightbox">
+  <div class="lb-head"><h3 id="lb-title">🔍 View Image</h3><button class="x" onclick="this.closest('dialog').close()">×</button></div>
+  <img id="lb-img" alt="">
+  <a id="lb-link" target="_blank" rel="noopener">🔗 Open Original File in New Tab</a>
+</dialog>
+<dialog id="confirm-dlg" class="confirm-dlg">
+  <form method="dialog">
+    <p id="confirm-msg"></p>
+    <input type="text" id="confirm-input" aria-labelledby="confirm-msg" hidden>
+    <div class="btn-row end">
+      <button class="btn" value="cancel">Cancel</button>
+      <button class="btn primary" value="ok" id="confirm-ok">Confirm</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="choice-dlg" class="confirm-dlg">
+  <form method="dialog">
+    <p id="choice-msg"></p>
+    <div class="btn-row end choice-btns"></div>
+  </form>
+</dialog>
+{% set box_q = session.pop('box_questions', None) if g.user and request.headers.get('X-Requested-With') != 'fetch' else None %}
+{% if box_q %}
+<script type="application/json" id="box-questions" data-url="{{ url_for('inventory.retired_box') }}">
+  {{ box_q|tojson }}
+</script>
+{% set pk_info = {} %}
+{% for k in box_q %}{% set f, b = k.split('/') %}{% set pk = puck_of(f, b|int) %}{% if pk %}{% set _ = pk_info.update({k: pk[0] ~ ' position ' ~ pk[1]}) %}{% endif %}{% endfor %}
+<script type="application/json" id="box-pucks">{{ pk_info|tojson }}</script>
+{% endif %}
+<div id="toast"></div>
+{% block scripts %}{% endblock %}
+</body>
+</html>

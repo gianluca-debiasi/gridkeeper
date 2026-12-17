@@ -1,0 +1,9 @@
+{# SPA / Cryo-ET switch for the page header. It sits outside the form, so its radios name the form they belong to. #}
+{% macro mode_pick(v, form_id, dis='') %}
+<div class="seg mode-pick" role="radiogroup" aria-label="What the grid is for">
+  {% for key, m in MODES.items() %}
+  <label title="{{ m.hint }}"><input type="radio" name="em_mode" value="{{ key }}" form="{{ form_id }}"
+    {{ 'checked' if v.mode == key }} {{ dis }}><span>{{ m.icon }} {{ m.label }}</span></label>
+  {% endfor %}
+</div>
+{% endmacro %}

@@ -1,0 +1,241 @@
+{% extends "base.html" %}
+{% from "_help.html" import help %}
+{% macro rate(s) -%}
+  {# good-ice rate: one bar (single series, so no legend), numbers always written beside it #}
+  {% if s.screened %}
+  <div class="rate" title="{{ s.good }} of {{ s.screened }} screened grids had good ice ({{ (s.rate * 100)|round|int }}%)">
+    <span class="rate-track"><span class="rate-bar" style="width: {{ (s.rate * 100)|round(1) }}%"></span></span>
+    <span class="rate-num">{{ (s.rate * 100)|round|int }}%</span>
+    <span class="rate-of">{{ s.good }}/{{ s.screened }}</span>
+  </div>
+  {% else %}<span class="muted-cell" title="None of these grids has been screened yet">Not screened</span>{% endif %}
+{%- endmacro %}
+{% macro res(r) -%}
+  {% if r %}<b>{{ '%g'|format(r) }} Å</b>{% else %}<span class="muted-cell">—</span>{% endif %}
+{%- endmacro %}
+{% macro countbar(n, total, tip) -%}
+  <div class="rate" title="{{ tip }}">
+    <span class="rate-track"><span class="rate-bar" style="width: {{ ((n / total * 100) if total else 0)|round(1) }}%"></span></span>
+    <span class="rate-num">{{ n }}</span>
+    <span class="rate-of">{{ ((n / total * 100) if total else 0)|round|int }}%</span>
+  </div>
+{%- endmacro %}
+{% macro pct(r) -%}{% if r is not none %}{{ (r * 100)|round|int }}%{% else %}—{% endif %}{%- endmacro %}
+
+{% block content %}
+<div class="page-head">
+  <div class="page-head-l"><h2>📈 Conditions Analysis</h2>
+    {% call help('an-help', '📈 Conditions Analysis', 'How this page works') %}
+      <p>Compare freezing conditions and see basic inventory statistics.</p>
+      <p><b>Good ice</b> = {{ good_ice|join(' or ') }}. "Usable" is shown separately and not counted as good.
+        Discarded grids are included: they're often discarded because of the ice.</p>
+      <p><b>Click any condition value to drill down</b>, and click more values to narrow further. The chips at the top
+        show what you've narrowed to; × removes one.</p>
+      <p>Compare conditions within one protein: what works for one sample may not work for another.</p>
+    {% endcall %}</div>
+  <form method="get" class="an-filters">
+    <label><span>🧬 Protein</span><select name="protein" data-autosubmit aria-label="Protein / sample">
+      <option value="" {{ 'selected' if sel == '' }}>All proteins</option>
+      {% for p in proteins %}<option value="{{ p.key }}" {{ 'selected' if p.key == sel }}>{{ p.name }} ({{ p.n }})</option>{% endfor %}
+    </select></label>
+    <label><span>👤 Frozen by</span><select name="user" data-autosubmit aria-label="Frozen by">
+      <option value="">Everyone</option>
+      {% for a in authors %}<option {{ 'selected' if a == who }}>{{ a }}</option>{% endfor %}
+    </select></label>
+  </form>
+</div>
+
+{% if filters %}
+<div class="drill">
+  <span class="drill-lbl">Only grids with</span>
+  {% for f in filters %}
+  <a class="chip" href="{{ f.drop }}" title="Remove this condition">{{ f.label }}: <b>{{ f.value }}</b> <span aria-hidden="true">×</span></a>
+  {% endfor %}
+  <a class="drill-clear" href="{{ url(only={}) }}">Clear all</a>
+  <span class="caption">{{ summary.n }} of {{ base_n }} grids</span>
+</div>
+{% endif %}
+
+{% if not records %}
+  <div class="alert info">No grids for this selection yet.</div>
+{% else %}
+<div class="tiles">
+  <div class="tile"><span class="tile-ic" aria-hidden="true">❄️</span><div class="tile-num">{{ summary.n }}</div><div class="tile-lbl">Grids Frozen</div></div>
+  <div class="tile"><span class="tile-ic" aria-hidden="true">🔬</span><div class="tile-num">{{ summary.screened }}</div><div class="tile-lbl">Screened</div></div>
+  <div class="tile {{ 'tile-compare' if rest }}"><span class="tile-ic" aria-hidden="true">🧊</span><div class="tile-num">{{ pct(summary.rate) }}</div>
+    <div class="tile-lbl">Good Ice{% if summary.screened %} ({{ summary.good }}/{{ summary.screened }}){% endif %}</div>
+    {% if rest %}<div class="tile-vs">vs <b>{{ pct(rest.rate) }}</b> for the other {{ rest.n }} grid{{ 's' if rest.n != 1 }}
+      {% if summary.rate is not none and rest.rate is not none %}
+        {% set d = ((summary.rate - rest.rate) * 100)|round|int %}
+        <span class="delta {{ 'up' if d > 0 else ('down' if d < 0 else '') }}">{{ '▲' if d > 0 else ('▼' if d < 0 else '=') }} {{ d|abs }} pts</span>
+      {% endif %}</div>{% endif %}</div>
+  <div class="tile"><span class="tile-ic" aria-hidden="true">📊</span><div class="tile-num">{{ summary.datasets }}</div>
+    <div class="tile-lbl">Datasets · {{ summary.usable }} grid{{ 's' if summary.usable != 1 }} with a usable map</div>
+    {% if rest %}<div class="tile-vs">others: {{ rest.datasets }} dataset{{ 's' if rest.datasets != 1 }}</div>{% endif %}</div>
+</div>
+
+{% if constant %}
+<div class="constant"><span class="drill-lbl">📌 Same for every grid here</span>
+  {% for k, label, value in constant %}<span class="const-chip"><b>{{ label }}</b> {{ value }}</span>{% endfor %}</div>
+{% endif %}
+
+<div class="cols-2 analysis-pair">
+  <section class="vcard">
+    <h3 class="vcard-h">🧊 Ice Quality</h3>
+    <table class="simple compact dist">
+      <tbody>
+        {% for row in ice %}
+        <tr class="{{ 'muted-row' if row.good is none }}">
+          <td>{% if row.good %}<span class="ice-good" title="Counts as good ice">✔</span>{% elif row.ok %}<span class="ice-ok" title="Usable: not counted as good ice">~</span>{% elif row.good is not none %}<span class="ice-bad">✘</span>{% endif %} {{ row.label }}</td>
+          <td class="rate-cell">{{ countbar(row.n, summary.n, row.n ~ ' of ' ~ summary.n ~ ' grids: ' ~ row.label) }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+  <section class="vcard">
+    <div class="sec-head vcard-h"><h3>🎯 Dataset Outcomes</h3>
+      {% call help('out-help', '🎯 Dataset Outcomes') %}<p>Set per session in the Processing Outcome card of the Acquisition page.</p>{% endcall %}</div>
+    {% if outcomes %}
+    <table class="simple compact dist">
+      <tbody>
+        {% for row in outcomes %}
+        <tr class="{{ 'muted-row' if row.label == 'Not set' }}">
+          <td>{{ row.label }}</td>
+          <td class="rate-cell">{{ countbar(row.n, datasets|length, row.n ~ ' of ' ~ datasets|length ~ ' datasets: ' ~ row.label) }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}<p class="caption">No datasets collected from these grids yet.</p>{% endif %}
+  </section>
+</div>
+
+{% if not sel %}
+<div class="alert warning mixed-warn">⚠️ <b>These numbers mix different proteins.</b> Choose a protein above to compare conditions fairly.
+  {% call help('mix-help', '⚠️ Mixed proteins') %}<p>The protein (and its buffer) changes which conditions work, so a difference here
+    may come from the protein rather than the condition.</p>{% endcall %}</div>
+{% endif %}
+{% if varied %}
+<div class="sec-head an-h"><h3>🧪 By Condition</h3>
+  {% call help('cond-help', '🧪 By Condition') %}<p>One card per condition that differs between these grids.</p>
+    <p>Click a value to see only the grids with it; click more values to narrow further.</p>
+    <p>Good ice: the share of screened grids with good ice. Values typed in different ways (e.g. "b-OG" and "β-OG") are counted together.</p>{% endcall %}</div>
+<div class="factor-grid">
+  {% for key, label, rows in varied %}
+  <section class="vcard factor">
+    <h4 class="vcard-h">{{ label }}</h4>
+    <table class="simple compact">
+      <thead><tr><th>{{ label }}</th><th>Grids</th><th>Good ice</th><th>Datasets</th></tr></thead>
+      <tbody>
+        {% for r in rows %}
+        <tr>
+          <td class="fv"><a href="{{ url(add=(key, r.norm)) }}" title="Only grids with {{ label }} = {{ r.value }} ({{ r.ids|join(', ') }})">{{ r.value }}</a>
+            {% if r.spellings %}<div class="caption" title="Typed as: {{ r.spellings|join(' / ') }}">+{{ r.spellings|length - 1 }} spelling{{ 's' if r.spellings|length > 2 }}</div>{% endif %}</td>
+          <td>{{ r.n }}</td>
+          <td class="rate-cell">{{ rate(r) }}</td>
+          <td>{{ r.datasets }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+  {% endfor %}
+</div>
+
+{% if recipes|length > 1 and recipe_labels|length > 1 %}
+<div class="sec-head an-h"><h3>🧬 Combinations Tried for {{ sel_name }}</h3>
+  {% call help('combo-help', '🧬 Combinations Tried') %}<p>The conditions that vary, taken together; highest good-ice rate first.
+    These apply to this protein only.</p>
+    <p>🔍 shows only the grids with exactly these conditions. ⧉ opens Vitrification pre-filled from that combination's best grid
+    (good ice first).</p><p>Small groups are noisy: a 100% from one grid means little.</p>{% endcall %}</div>
+<div class="table-wrap analysis-table">
+  <table class="simple compact">
+    <thead><tr>{% for l in recipe_labels %}<th>{{ l }}</th>{% endfor %}<th>Grids</th><th>Good ice</th><th>Datasets</th><th></th></tr></thead>
+    <tbody>
+      {% for c in recipes %}
+      <tr>
+        {% for v in c['values'] %}<td class="rv" title="{{ v }}">{{ v }}</td>{% endfor %}
+        <td>{{ c.n }}</td>
+        <td class="rate-cell">{{ rate(c) }}</td>
+        <td>{{ c.datasets }}</td>
+        <td class="actions nowrap">
+          <a href="{{ c.focus }}" title="Only grids with exactly these conditions">🔍</a>
+          <a href="{{ url_for('freezing.create', **{'from': c.example}) }}" title="Freeze a new grid with these conditions (copied from {{ c.example }})">⧉</a>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+{% else %}
+  <div class="alert info">All grids here used the same conditions, so there's nothing to compare yet.</div>
+{% endif %}
+
+{% if timeline|length > 1 %}
+<div class="sec-head an-h"><h3>📅 Over Time</h3><span class="caption">by freezing month{% if n_undated %} · {{ n_undated }} undated grid{{ 's' if n_undated != 1 }} not shown{% endif %}</span></div>
+<div class="table-wrap analysis-table">
+<table class="simple compact timeline">
+  <thead><tr><th>Month</th><th>Grids</th><th>Good ice</th><th>Datasets</th></tr></thead>
+  <tbody>
+    {% for m in timeline %}
+    <tr><td>{{ m.month }}</td><td>{{ m.n }}</td><td class="rate-cell">{{ rate(m) }}</td><td>{{ m.datasets }}</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endif %}
+
+{% if datasets %}
+<div class="sec-head an-h"><h3>🔬 Datasets</h3><span class="caption">best resolution first</span></div>
+<div class="table-wrap analysis-table">
+  <table class="simple compact">
+    <thead><tr><th>Dataset</th><th>Grid</th><th>Microscope</th><th>Pixel (Å)</th><th>Dose</th><th>Exposures</th>
+      <th>Particles</th><th>Symmetry</th><th>Resolution</th><th>Outcome</th><th>Result</th></tr></thead>
+    <tbody>
+      {% for s in datasets %}
+      <tr>
+        <td><a href="{{ url_for('acquisition.index', grid=s.grid, session=s.sid) }}"><code>{{ s.sid }}</code></a></td>
+        <td><a href="{{ url_for('inventory.index', inspect=s.grid) }}">{{ s.grid }}</a></td>
+        <td>{{ s.microscope }}</td>
+        <td>{{ '%g'|format(s.pixel) if s.pixel else '' }}</td>
+        <td>{{ '%g'|format(s.dose) if s.dose else '' }}</td>
+        <td>{{ s.exposures or '' }}</td>
+        <td>{{ '{:,}'.format(s.particles) if s.particles else '' }}</td>
+        <td>{{ s.symmetry }}</td>
+        <td>{{ res(s.res) }}</td>
+        <td>{{ s.outcome }}</td>
+        <td class="result-cell" title="{{ s.result }}">{{ s.result }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+
+<div class="sec-head an-h"><h3>📋 Every Grid</h3><span class="caption">successfully processed first, then good ice</span></div>
+<div class="table-wrap analysis-table">
+  <table class="simple compact">
+    <thead><tr><th>Grid</th><th>Frozen</th><th>Grid Type</th><th>Method &amp; Conditions</th>
+      <th>Conc</th><th>Detergent / Additive</th><th>Ice</th><th>Datasets</th><th>Outcome</th></tr></thead>
+    <tbody>
+      {% for r in records %}
+      <tr>
+        <td><a href="{{ url_for('inventory.index', inspect=r.id) }}"><code>{{ r.id }}</code></a>
+          {% if r.status == 'Discarded' %}<span class="caption">discarded</span>{% endif %}</td>
+        <td class="date">{{ r.frozen_on|day }}</td>
+        <td>{{ r.grid_type or '—' }}</td>
+        <td>{% if r.tomo %}<span class="tag" title="{% for label, val in r.tomo %}{{ label }}: {{ val }}{{ '\n' if not loop.last }}{% endfor %}">🌀 Cryo-ET</span> {% endif %}{{ r.method }}{% if r.conditions %}<br><span class="caption">{% for label, val in r.conditions %}{{ label }} <b>{{ '%g'|format(val|float) }}</b>{{ ' · ' if not loop.last }}{% endfor %}</span>{% endif %}</td>
+        <td>{{ '%g'|format(r.conc) if r.conc is not none else '—' }}</td>
+        <td>{{ r.deterg or '—' }}</td>
+        <td>{% if r.ice %}<span class="{{ 'ice-good' if r.good_ice else ('ice-ok' if r.ok_ice else 'ice-bad') }}">{{ '✔' if r.good_ice else ('~' if r.ok_ice else '✘') }} {{ r.ice }}</span>{% else %}<span class="muted-cell">Not screened</span>{% endif %}</td>
+        <td>{{ r.n_sessions or '' }}</td>
+        <td>{{ r.outcome or '' }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,3 @@
+# Exact versions the test suite runs against (CI uses these): pip install -r requirements-dev.txt -e .
+-r requirements.txt
+pytest==9.2.0

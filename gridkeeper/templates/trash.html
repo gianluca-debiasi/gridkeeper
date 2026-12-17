@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% from "_help.html" import help %}
+{% block content %}
+<div class="page-head"><div class="page-head-l"><h2>🗑️ Trash</h2>
+  {% call help('trash-help', '🗑️ Trash') %}<p>Grids moved to the Trash are hidden everywhere else, but nothing is lost: restore them, or delete them
+    permanently.</p><p>Deleting permanently also removes their images and dataset sessions, and can't be undone.</p>{% endcall %}</div></div>
+<p><a href="{{ url_for('inventory.index') }}">← Back to inventory</a></p>
+{% if not rows %}
+  <div class="alert info">The Trash is empty.</div>
+{% else %}
+<div class="table-wrap">
+  <table class="grid-table">
+    <thead><tr><th>Grid ID</th><th>Sample</th><th>Status</th><th>Owner</th><th>Moved to Trash</th><th>By</th><th></th></tr></thead>
+    <tbody>
+    {% for r in rows %}
+      <tr>
+        <td><a href="{{ url_for('inventory.history', grid_id=r.grid_id) }}"><b>{{ r.grid_id }}</b></a></td>
+        <td class="sample">{{ r.sample_name }}</td>
+        <td><span class="badge" style="background:{{ STATUS_COLORS.get(r.status, '#7f8c8d') }}">{{ r.status }}</span></td>
+        <td>{{ r.author }}</td>
+        <td><time datetime="{{ r.deleted_at }}">{{ r.deleted_at }}</time></td>
+        <td>{{ r.deleted_by }}</td>
+        <td class="icon-row nowrap">
+          <form method="post" action="{{ url_for('inventory.trash_action', grid_id=r.grid_id, action='restore') }}">
+            <button class="icon-btn" title="Restore {{ r.grid_id }}" aria-label="Restore {{ r.grid_id }}" {{ 'disabled' if not r.can_edit }}>↩</button></form>
+          <form method="post" action="{{ url_for('inventory.trash_action', grid_id=r.grid_id, action='purge') }}"
+                data-confirm="Permanently delete {{ r.grid_id }}, its images and dataset sessions? This cannot be undone.">
+            <button class="icon-btn danger" title="Delete {{ r.grid_id }} permanently" aria-label="Delete {{ r.grid_id }} permanently" {{ 'disabled' if not r.can_edit }}>✕</button></form>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+{% endblock %}

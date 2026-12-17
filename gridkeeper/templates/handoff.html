@@ -1,0 +1,379 @@
+{% extends "base.html" %}
+{% block content %}
+{% set gid = grid.grid_id %}
+{% set has_atlas = grid.atlas_path and img_exists(grid.atlas_path) %}
+{% set placed = tree.squares|selectattr('atlas_pos')|list %}
+<div class="page-head ho-head">
+  <div>
+    <h2>📤 Hand Off for Collection <code class="head-id">{{ gid }}</code></h2>
+    <p class="caption">A PDF for whoever collects on {{ grid.sample_name or 'this grid' }}: where the grid is, the settings,
+      the ice and grid squares to go for, and the atlas and images you pick.</p>
+  </div>
+  <a class="btn" href="{{ url_for('screening.index', grid=gid) }}">← Back to Screening</a>
+</div>
+
+<form method="post" action="{{ url_for('screening.handoff_pdf', grid_id=gid) }}" class="ho-form" id="ho-form">
+  <div class="ho-cols">
+    <div class="ho-left">
+      <section class="vcard">
+        <div class="ho-card-h">
+          <h3 class="vcard-h">⚙️ Collection Settings</h3>
+          <div class="ho-import" title="Fills in the settings that dataset was collected with; you can change them after.">
+            <input id="ho-ds" inputmode="numeric" pattern="[0-9]*" maxlength="9" placeholder="Dataset ID"
+                   aria-label="Copy the settings of dataset ID">
+            <button type="button" class="btn small" id="ho-ds-go"
+                    data-url="{{ url_for('screening.handoff_dataset', grid_id=gid) }}">Copy Settings</button>
+          </div>
+        </div>
+        <div class="ho-settings">
+          {% for k in keys %}{% set f = SETTINGS[k] %}
+          <label class="{{ 'ho-wide' if k == 'defocus' }}">{{ setting_label(k) }}{% if f[2] and k != 'tilt_range' %} <span class="caption">({{ f[2] }})</span>{% endif %}
+            {% if f[1] == 'choice' %}
+            <select name="{{ k }}"><option value="">—</option>{% for o in choices[k] %}<option>{{ o }}</option>{% endfor %}</select>
+            {% elif f[1] == 'text' %}
+            <input name="{{ k }}" maxlength="200"
+                   placeholder="{{ 'e.g. -0.8, -1.0, -1.2, -1.4' if k == 'defocus' else 'e.g. -60 to +60' if k == 'tilt_range' else '' }}">
+            {% else %}
+            <input name="{{ k }}" type="number" min="0" step="{{ 1 if f[1] == 'int' else 'any' }}">
+            {% endif %}
+          </label>
+          {% endfor %}
+        </div>
+      </section>
+
+      <section class="vcard">
+        <div class="ho-card-h">
+          <h3 class="vcard-h">🧊 Ice to Target</h3>
+          <div class="ice-pick ho-ice" role="radiogroup" aria-label="Ice to target">
+            {% for o in ice_opts %}
+            <label><input type="radio" name="ice" value="{{ o }}"><span>{{ o }}</span></label>
+            {% endfor %}
+          </div>
+        </div>
+        <input name="ice_notes" maxlength="4000" aria-label="About the ice"
+               placeholder="About the ice, e.g. thinnest near the square centres; avoid the cracked corner">
+        {% if grid.ice_quality %}<p class="caption ho-note">At screening: {{ grid.ice_quality }}.</p>{% endif %}
+        <h3 class="vcard-h ho-sub">📝 Instructions</h3>
+        <textarea name="notes" rows="4" maxlength="4000" aria-label="Instructions for the collector"
+                  placeholder="Anything else the collector should know: priorities, when to stop, where to save the data…"></textarea>
+        {% if grid.notes %}<p class="caption ho-note">Your screening notes go into the PDF too.</p>{% endif %}
+      </section>
+    </div>
+
+    <section class="vcard ho-right">
+      <div class="ho-card-h">
+        <h3 class="vcard-h">🗺️ Grid Squares to Collect On</h3>
+        {% if has_atlas %}
+        <div class="ho-toolbar">
+          <span class="caption" id="ho-n-new"></span>
+          <button type="button" class="btn small primary" id="ho-add" aria-pressed="false"
+                  data-off="➕ Add New Squares" data-on="✓ Done Adding">➕ Add New Squares</button>
+          <button type="button" class="icon-btn" id="ho-zoom-in" title="Zoom in (or scroll over the atlas)" aria-label="Zoom in">＋</button>
+          <button type="button" class="icon-btn" id="ho-zoom-out" title="Zoom out" aria-label="Zoom out">－</button>
+          <button type="button" class="icon-btn" id="ho-zoom-fit" title="Show the whole atlas" aria-label="Show the whole atlas" disabled>⤢</button>
+        </div>
+        {% endif %}
+      </div>
+      {% if has_atlas %}
+      {% set shape = tree.atlas_marker %}
+      <div class="atlas-view ho-view" id="ho-view">
+      <div class="ho-atlas atlas-frame" id="ho-atlas" style="--sq: {{ shape.size }}; --rot: {{ shape.angle }}deg">
+        <img src="{{ thumb_url(grid.atlas_path) }}" data-full="{{ img_url(grid.atlas_path) }}" alt="Screening atlas" draggable="false">
+        {% for sq in placed %}
+        <button type="button" class="atlas-mark" data-sq="{{ sq.square_id }}" aria-pressed="false"
+                aria-label="Collect on {{ sq.square_id }}" title="{{ sq.square_id }} (screened): click to collect on it too"
+                style="left: {{ (sq.atlas_pos.x * 100)|round(2) }}%; top: {{ (sq.atlas_pos.y * 100)|round(2) }}%">
+          <span class="num">{{ sq.square_id.split(' ')[-1] }}</span></button>
+        {% endfor %}
+      </div>
+      </div>
+      <div id="ho-new" hidden></div>
+      <p class="caption ho-legend">
+        <span><i class="ho-key new"></i> new, to collect on</span>
+        <span><i class="ho-key collect"></i> screened, to collect on</span>
+        <span><i class="ho-key"></i> screened</span>
+        <span class="ho-help" title="Add New Squares, then click the atlas where to collect. Drag a new square to move it; its ✕ (or Delete) removes it. Click a screened square to collect on it too. Scroll to zoom, drag the atlas to pan.">ⓘ How</span></p>
+      {% else %}
+      <p class="caption">No atlas uploaded, so new squares can't be marked. Upload one in Screening, or describe where to
+        collect in the instructions.</p>
+      {% endif %}
+      {% if tree.squares %}
+      <div class="ho-squares" role="group" aria-label="Screened squares to collect on too">
+        <span class="caption">Collect on screened squares too:</span>
+        {% for sq in tree.squares %}
+        <label class="ho-chip" {% if not sq.atlas_pos %}title="Not on the atlas"{% endif %}><input type="checkbox" name="squares" value="{{ sq.square_id }}">
+          <span>{{ sq.square_id.split(' ')[-1] if sq.square_id.startswith('Grid Square ') else sq.square_id }}{% if not sq.atlas_pos %}*{% endif %}</span></label>
+        {% endfor %}
+      </div>
+      {% endif %}
+      {% if has_atlas %}
+      <label class="check ho-atlas-opt"><input type="checkbox" name="atlas" value="1" {{ 'checked' if req.atlas }}>
+        Include the atlas in the PDF, with the squares outlined and a close-up of them</label>
+      {% endif %}
+    </section>
+  </div>
+
+  <section class="vcard ho-imgs">
+    <div class="ho-card-h">
+      <h3 class="vcard-h">🖼️ Screening Images to Include <span class="caption" id="ho-n-img"></span></h3>
+      {% if images %}
+      <div class="ho-picks" role="group" aria-label="Choose images for every square">
+        <span class="caption">Every square:</span>
+        <button type="button" class="btn small" data-pick="all">All</button>
+        <button type="button" class="btn small" data-pick="square" title="Add each square's own image">＋ Square Image</button>
+        <button type="button" class="btn small" data-pick="first" title="Add each square's first hole: its eucentric-height image and first exposure">＋ First Hole</button>
+        <button type="button" class="btn small" data-pick="none">None</button>
+      </div>
+      {% endif %}
+    </div>
+    {% if images %}
+    {% for square, group in images|groupby('square') %}
+    <div class="ho-group" data-group="{{ square }}">
+      <div class="ho-group-h">
+        <label class="ho-sq-all" title="Select or unselect all images of {{ square }}">
+          <input type="checkbox" data-sqall="{{ square }}" aria-label="All images of {{ square }}"><b>{{ square }}</b></label>
+        <span class="ho-group-picks">
+          {% if group|selectattr('label', 'equalto', 'Grid square')|list %}
+          <button type="button" class="link-btn" data-pick="square" title="Add this square's own image">＋ Square image</button>{% endif %}
+          <button type="button" class="link-btn" data-pick="first" title="Add this square's first hole">＋ First hole</button></span></div>
+      <div class="ho-images">
+        {% for im in group %}
+        <label class="ho-img" title="{{ im.caption }}">
+          <input type="checkbox" name="images" value="{{ im.path }}" data-square="{{ square }}"
+                 {% if im.first %}data-first="1"{% endif %} {% if im.label == 'Grid square' %}data-sqimg="1"{% endif %}
+                 {{ 'checked' if im.path in req.images }}>
+          <img src="{{ thumb_url(im.path) }}" alt="" loading="lazy">
+          <span>{{ im.label }}</span>
+        </label>
+        {% endfor %}
+      </div>
+    </div>
+    {% endfor %}
+    {% else %}
+    <p class="caption">This grid has no screening images yet.</p>
+    {% endif %}
+  </section>
+
+  <div class="save-bar">
+    <span class="save-id">Collection request for <b>{{ gid }}</b></span>
+    <button class="btn primary">⬇ Download PDF</button>
+  </div>
+</form>
+
+<script>
+(() => {
+  const form = document.getElementById("ho-form");
+  const atlas = document.getElementById("ho-atlas");
+  const newBox = document.getElementById("ho-new");
+  const addBtn = document.getElementById("ho-add");
+  const boxes = sq => form.querySelectorAll(`input[name=squares][value="${CSS.escape(sq)}"]`);
+
+  // ---- screened squares: the marks and the ticks follow each other
+  const sync = () => {
+    form.querySelectorAll(".atlas-mark[data-sq]").forEach(m => {
+      const on = [...boxes(m.dataset.sq)].some(b => b.checked);
+      m.classList.toggle("collect", on);
+      m.setAttribute("aria-pressed", on);
+    });
+    form.querySelectorAll("[data-sqall]").forEach(cb => {  // ticked: all; dash: some
+      const all = images(cb.dataset.sqall), on = all.filter(b => b.checked).length;
+      cb.checked = on > 0 && on === all.length; cb.indeterminate = on > 0 && on < all.length;
+    });
+    const n = form.querySelectorAll("input[name=images]:checked").length;
+    document.getElementById("ho-n-img").textContent = `· ${n} chosen`;
+    const k = newBox ? newBox.children.length : 0;
+    const nn = document.getElementById("ho-n-new");
+    if (nn) nn.textContent = k ? `${k} new square${k === 1 ? "" : "s"}` : "";
+  };
+  form.addEventListener("change", sync);
+  // images: All / None set every image; ＋ First hole and ＋ Square image add to what's chosen. For one square
+  // (its row) or every square (the card's head). A square's own checkbox selects or unselects all its images.
+  const images = sq => [...form.querySelectorAll("input[name=images]")].filter(b => sq == null || b.dataset.square === sq);
+  form.querySelectorAll("[data-pick]").forEach(btn => btn.addEventListener("click", () => {
+    const pick = btn.dataset.pick;
+    images(btn.closest(".ho-group")?.dataset.group).forEach(b => {
+      if (pick === "all" || pick === "none") b.checked = pick === "all";
+      else if ((pick === "first" && b.dataset.first) || (pick === "square" && b.dataset.sqimg)) b.checked = true;
+    });
+    sync();
+  }));
+  form.querySelectorAll("[data-sqall]").forEach(cb => cb.addEventListener("change", () => {
+    images(cb.dataset.sqall).forEach(b => { b.checked = cb.checked; });
+    sync();
+  }));
+
+  // ---- the atlas: zoom (wheel, pinch, buttons) and pan (drag the atlas when zoomed in), as in Screening.
+  // New squares: placed in add mode, dragged to move, removed with their ✕ or Delete; numbered N1, N2… in order.
+  const view = document.getElementById("ho-view");
+  if (atlas && view) {
+    const img = atlas.querySelector("img");
+    const zoom = {z: 1, tx: 0, ty: 0};
+    const fit = document.getElementById("ho-zoom-fit");
+    const applyZoom = () => {
+      const w = view.clientWidth, h = view.clientHeight;
+      zoom.tx = Math.min(0, Math.max(w - w * zoom.z, zoom.tx));
+      zoom.ty = Math.min(0, Math.max(h - h * zoom.z, zoom.ty));
+      atlas.style.transform = zoom.z === 1 ? "" : `translate(${zoom.tx}px, ${zoom.ty}px) scale(${zoom.z})`;
+      atlas.style.setProperty("--z", zoom.z);
+      view.classList.toggle("zoomed", zoom.z > 1);
+      fit.disabled = zoom.z === 1;
+      if (zoom.z > 1.5 && img.dataset.full && img.src !== img.dataset.full) img.src = img.dataset.full;  // sharper
+    };
+    const zoomAt = (z, cx, cy) => {
+      z = Math.min(12, Math.max(1, z));
+      zoom.tx = cx - (cx - zoom.tx) * z / zoom.z; zoom.ty = cy - (cy - zoom.ty) * z / zoom.z; zoom.z = z;
+      applyZoom();
+    };
+    view.addEventListener("wheel", e => {
+      e.preventDefault();
+      const r = view.getBoundingClientRect();
+      zoomAt(zoom.z * Math.exp(-e.deltaY * (e.ctrlKey ? .01 : .002)), e.clientX - r.left, e.clientY - r.top);
+    }, {passive: false});
+    document.getElementById("ho-zoom-in").addEventListener("click", () => zoomAt(zoom.z * 1.5, view.clientWidth / 2, view.clientHeight / 2));
+    document.getElementById("ho-zoom-out").addEventListener("click", () => zoomAt(zoom.z / 1.5, view.clientWidth / 2, view.clientHeight / 2));
+    fit.addEventListener("click", () => { zoom.z = 1; zoom.tx = zoom.ty = 0; applyZoom(); });
+
+    // pinch (touch): two fingers zoom around their midpoint and pan as they move
+    const fingers = new Map();
+    let pinch = null;
+    const mid = () => { const [a, b] = [...fingers.values()]; return {x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.hypot(a.x - b.x, a.y - b.y) || 1}; };
+    view.addEventListener("pointerdown", e => {
+      if (e.pointerType !== "touch") return;
+      fingers.set(e.pointerId, {x: e.clientX, y: e.clientY});
+      if (fingers.size === 2) { cancelDrag(); pinch = {...mid(), z: zoom.z, tx: zoom.tx, ty: zoom.ty}; }
+    }, true);
+    view.addEventListener("pointermove", e => {
+      if (!fingers.has(e.pointerId)) return;
+      fingers.set(e.pointerId, {x: e.clientX, y: e.clientY});
+      if (!pinch || fingers.size !== 2) return;
+      const m = mid(), r = view.getBoundingClientRect(), cx = pinch.x - r.left, cy = pinch.y - r.top;
+      const z = Math.min(12, Math.max(1, pinch.z * m.d / pinch.d));
+      zoom.tx = cx - (cx - pinch.tx) * z / pinch.z + (m.x - pinch.x);
+      zoom.ty = cy - (cy - pinch.ty) * z / pinch.z + (m.y - pinch.y);
+      zoom.z = z; applyZoom();
+    }, true);
+    ["pointerup", "pointercancel"].forEach(t => view.addEventListener(t, e => { fingers.delete(e.pointerId); if (fingers.size < 2) pinch = null; }, true));
+
+    // new squares
+    const renumber = () => atlas.querySelectorAll(".atlas-mark.new").forEach((m, i) => {
+      m.querySelector(".num").textContent = `N${i + 1}`;
+      m.setAttribute("aria-label", `New square N${i + 1}`);
+      m.title = `New square N${i + 1}: drag to move it, ✕ or Delete removes it`;
+    });
+    const removeNew = m => { m._input.remove(); m.remove(); renumber(); sync(); };
+    const setPos = (m, x, y) => {
+      m.style.left = `${x * 100}%`; m.style.top = `${y * 100}%`;
+      m._input.value = `${x.toFixed(4)},${y.toFixed(4)}`;
+    };
+    const addNew = (x, y) => {
+      const m = Object.assign(document.createElement("button"), {type: "button", className: "atlas-mark new"});
+      m.innerHTML = '<span class="num"></span><span class="handle del" title="Remove this square" aria-hidden="true"></span>';
+      m._input = Object.assign(document.createElement("input"), {type: "hidden", name: "new_sq"});
+      setPos(m, x, y);
+      atlas.append(m); newBox.append(m._input);
+      renumber(); sync();
+      return m;
+    };
+    document.addEventListener("keydown", e => {
+      if (!["Delete", "Backspace"].includes(e.key) || e.target.closest?.("input, textarea, select, [contenteditable]")) return;
+      const m = atlas.querySelector(".atlas-mark.new.picked");
+      if (m) { e.preventDefault(); removeNew(m); }
+    });
+
+    // pointer: drag a new square to move it, drag the atlas to pan; a click (no movement) adds or toggles
+    let drag = null, justDragged = false;
+    const frac = e => {
+      const r = img.getBoundingClientRect();
+      return [Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))];
+    };
+    const cancelDrag = () => {
+      if (drag?.kind === "move") { drag.m.style.left = drag.left; drag.m.style.top = drag.top; }
+      atlas.classList.remove("dragging"); drag = null;
+    };
+    atlas.addEventListener("pointerdown", e => {
+      if (e.button !== 0 || pinch) return;
+      if (e.target.closest(".handle.del")) return;  // a click, below
+      const m = e.target.closest(".atlas-mark.new");
+      atlas.querySelectorAll(".atlas-mark.picked").forEach(x => x !== m && x.classList.remove("picked"));
+      if (m) {
+        e.preventDefault();
+        m.classList.add("picked");
+        const r = m.getBoundingClientRect();
+        drag = {kind: "move", m, x0: e.clientX, y0: e.clientY, moved: false, left: m.style.left, top: m.style.top,
+                offX: e.clientX - (r.left + r.width / 2), offY: e.clientY - (r.top + r.height / 2)};
+        m.setPointerCapture(e.pointerId);
+      } else if (!e.target.closest(".atlas-mark") && zoom.z > 1) {
+        e.preventDefault();
+        drag = {kind: "pan", x0: e.clientX, y0: e.clientY, tx: zoom.tx, ty: zoom.ty, moved: false};
+        atlas.setPointerCapture(e.pointerId);
+      }
+    });
+    atlas.addEventListener("pointermove", e => {
+      if (!drag) return;
+      if (!drag.moved && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) < 4) return;  // still a click
+      drag.moved = true; atlas.classList.add("dragging");
+      if (drag.kind === "pan") { zoom.tx = drag.tx + e.clientX - drag.x0; zoom.ty = drag.ty + e.clientY - drag.y0; applyZoom(); return; }
+      const [x, y] = frac({clientX: e.clientX - drag.offX, clientY: e.clientY - drag.offY});
+      setPos(drag.m, x, y);
+    });
+    const endDrag = () => {
+      if (!drag) return;
+      if (drag.moved) justDragged = true;
+      atlas.classList.remove("dragging"); drag = null;
+    };
+    atlas.addEventListener("pointerup", endDrag);
+    atlas.addEventListener("pointercancel", cancelDrag);
+    atlas.addEventListener("click", e => {
+      if (justDragged) { justDragged = false; e.stopPropagation(); return; }
+      const del = e.target.closest(".handle.del");
+      if (del) { e.stopPropagation(); removeNew(del.closest(".atlas-mark")); return; }
+      const mark = e.target.closest(".atlas-mark");
+      if (mark?.dataset.sq) {  // a screened square: collect on it too, or not
+        if (adding) return;
+        const on = !mark.classList.contains("collect");
+        boxes(mark.dataset.sq).forEach(b => { b.checked = on; });
+        sync(); return;
+      }
+      if (mark || !adding) return;
+      const [x, y] = frac(e);
+      addNew(x, y).classList.add("picked");
+    }, true);
+  }
+  let adding = false;
+  if (addBtn) addBtn.addEventListener("click", () => {
+    adding = !adding;
+    addBtn.setAttribute("aria-pressed", adding);
+    addBtn.textContent = adding ? addBtn.dataset.on : addBtn.dataset.off;
+    view.classList.toggle("adding", adding);
+  });
+
+  // ---- ice: one choice, or none (click the chosen one again to clear it)
+  form.querySelectorAll("input[name=ice]").forEach(r => {
+    r.addEventListener("pointerdown", () => { r.dataset.was = r.checked; });
+    r.addEventListener("click", () => { if (r.dataset.was === "true") r.checked = false; r.dataset.was = r.checked; });
+  });
+
+  // ---- copy the settings of another dataset
+  const dsInput = document.getElementById("ho-ds"), dsBtn = document.getElementById("ho-ds-go");
+  const copyFrom = async () => {
+    const id = dsInput.value.trim();
+    if (!id) { dsInput.focus(); return; }
+    try {
+      const res = await fetch(`${dsBtn.dataset.url}?id=${encodeURIComponent(id)}`, {headers: {"X-Requested-With": "fetch"}});
+      const d = await res.json();
+      if (!d.ok) { toast(d.error, true); return; }
+      let n = 0;
+      for (const [k, v] of Object.entries(d.settings)) {
+        const el = form.elements[k];
+        if (!el) continue;
+        el.value = v; n++;
+      }
+      toast(n ? `Copied ${n} setting${n === 1 ? "" : "s"} from dataset ${id} (${d.grid}).` : `Dataset ${id} has no settings to copy.`);
+    } catch (_) { toast("Could not copy the settings. Try again.", true); }
+  };
+  dsBtn.addEventListener("click", copyFrom);
+  dsInput.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); copyFrom(); } });
+  sync();
+})();
+</script>
+{% endblock %}

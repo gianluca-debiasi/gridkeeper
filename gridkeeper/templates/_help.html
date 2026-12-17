@@ -1,0 +1,8 @@
+{#- A small "?" button that opens a help card over the page (a popover: it never moves anything, and Esc or a click
+    outside closes it). Use it for explanations that would otherwise sit on the page as a block of text:
+      {% call help('box-help', '🧊 Grid Box Layout') %}<p>…</p>{% endcall %} -#}
+{% macro help(id, title, label='') %}
+<button type="button" class="help-btn" popovertarget="{{ id }}" aria-label="{{ label or 'About: ' ~ title }}"
+        title="{{ label or 'What is this?' }}">?</button>
+<div popover id="{{ id }}" class="help-pop"><h4>{{ title }}</h4>{{ caller() }}</div>
+{%- endmacro %}

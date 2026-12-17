@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% import "_history.html" as hist %}
+{% block content %}
+<h2>🕘 Change History: <code>{{ grid_id }}</code></h2>
+{% if grid %}
+  <p class="caption">{{ grid.sample_name }} · owner {{ grid.owner }}{% if grid.deleted_at %} · <b>in Trash</b>{% endif %}</p>
+{% else %}
+  <div class="alert warning">This grid no longer exists (permanently deleted). Its history is kept.</div>
+{% endif %}
+<p><a class="btn small" href="{{ back_url }}" data-back>← Back</a></p>
+<div class="card">{{ hist.list(history) }}</div>
+{% endblock %}

@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% from "_empty_boxes.html" import empty_boxes_panel with context %}
+{% block content %}
+{# The start screen after logging in: one button per workflow step, in order, with what is waiting in each #}
+<div class="page-head"><h2>👋 Welcome back, {{ user.initials }}</h2></div>
+<p class="caption home-sub">{% if n_mine %}You have {{ n_mine }} grid{{ 's' if n_mine != 1 }}. Where would you like to start?{% else %}No grids yet: start by planning or freezing one.{% endif %}</p>
+{{ empty_boxes_panel(empty_boxes(), 'home') }}
+{% set steps = [
+  ('freezing.create', '🧊', '1', 'Vitrification', 'Plan and freeze grids, store them in boxes', waiting.freezing, 'planned'),
+  ('screening.index', '🔬', '2', 'Screening', 'Atlas, squares and notes for each grid', waiting.screening, 'to screen'),
+  ('acquisition.index', '📊', '3', 'Acquisition/Processing', 'Datasets collected and how they were processed', waiting.acquisition, 'screened, not collected'),
+  ('inventory.boxes', '🧷', '4', 'Puck Inventory', 'Racks, pucks and boxes in the dewar', 0, ''),
+  ('inventory.index', '📦', '5', 'Grid Inventory', 'Find, filter, export and tidy up grids', waiting.inventory, 'marked for disposal'),
+  ('analysis.index', '📈', '6', 'Conditions Analysis', 'Which freezing conditions give good ice', 0, ''),
+] %}
+<nav class="home-steps" aria-label="Workflow">
+  {% for ep, icon, n, title, line, wait, what in steps %}
+  <a class="home-step" href="{{ url_for(ep) }}" style="--d: {{ loop.index0 }}">
+    <span class="hs-icon" aria-hidden="true">{{ icon }}</span>
+    <span class="hs-text"><span class="hs-title"><span class="hs-n">{{ n }}</span>&nbsp;{{ title|replace('/', '/<wbr>')|safe if '/' in title else title }}</span><span class="hs-line">{{ line }}</span>
+      {%- if wait %}<span class="hs-wait" title="{{ wait }} of your grids {{ what }}">{{ wait }} {{ what }}</span>{% endif %}</span>
+    <span class="hs-go" aria-hidden="true">→</span>
+  </a>
+  {% endfor %}
+</nav>
+{% endblock %}

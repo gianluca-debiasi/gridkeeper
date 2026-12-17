@@ -1,0 +1,10 @@
+{# Created / last modified / discarded dates for one grid. Expects grid; no_discarded leaves the discarded date out
+   (the inspector shows it in the status badge). #}
+<div class="grid-dates">
+  <span title="The day the grid was plunge-frozen">Frozen {{ grid.frozen_on|day }}</span>
+  <span>Record created {{ grid.created_at|when(true) }}</span>
+  <span>Last modified {{ grid.updated_at|when }}</span>
+  {% if (grid.status == 'Discarded' or grid.discarded_at) and not no_discarded %}
+  <span class="discarded">Discarded {{ grid.discarded_at|when(true) }}</span>
+  {% endif %}
+</div>

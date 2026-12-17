@@ -1,0 +1,30 @@
+{# Common header for the Screening and Acquisition pages: title, the Screening / Acquisition toggle, and one strip
+   with what the grid is. Expects grid, can_edit, page ('screening'|'acquisition') #}
+{% set gp = grid_params(grid) %}
+{% set em = MODES[mode_of(gp)] %}
+{% set vm = VITRIFICATION[method_of(gp)] %}
+<div class="page-head">
+  <h2>{{ 'Screening' if page == 'screening' else 'Data Acquisition & Processing' }} <code class="head-id">{{ grid.grid_id }}</code></h2>
+  <nav class="seg page-tabs" aria-label="Screening or acquisition for this grid" style="--n: 2; --i: {{ 1 if page == 'acquisition' else 0 }}"><span class="seg-knob" aria-hidden="true"></span>
+    <a href="{{ url_for('screening.index', grid=grid.grid_id) }}" {% if page == 'screening' %}class="active" aria-current="page"{% endif %}>🔬 Screening</a>
+    <a href="{{ url_for('acquisition.index', grid=grid.grid_id) }}" {% if page == 'acquisition' %}class="active" aria-current="page"{% endif %}>📊 Acquisition</a>
+  </nav>
+</div>
+<section class="grid-strip">
+  <div class="gs-main">
+    <span class="badge" style="background: {{ STATUS_COLORS.get(grid.status or 'New', '#7f8c8d') }}">{{ grid.status or 'New' }}</span>
+    <a class="tag mode-tag {{ 'tomo' if em.label != 'SPA' }}" href="{{ url_for('freezing.edit', grid=grid.grid_id) }}"
+       title="{{ em.hint }} Set when the grid is frozen; change it in Vitrification.">{{ em.icon }} {{ em.label }}</a>
+    <b class="gs-sample">{{ grid.sample_name or '—' }}</b>
+    <span class="gs-fact" title="Grid type">{{ gp.get('grid_mesh') or '—' }}</span>
+    <span class="gs-fact" title="Vitrification">{{ vm.icon }} {{ vm.label }}</span>
+    <span class="gs-fact">👤 {{ grid.author }}</span>
+    <span class="grow"></span>
+    <a href="{{ url_for('freezing.edit', grid=grid.grid_id) }}" title="Freezing parameters">❄️ Vitrification</a>
+    {% if page == 'screening' %}<a href="{{ url_for('screening.handoff_form', grid_id=grid.grid_id) }}"
+       title="Make a PDF for whoever collects on this grid: settings, ice, grid squares, atlas and images">📤 Hand Off for Collection</a>{% endif %}
+    <a href="{{ url_for('inventory.history', grid_id=grid.grid_id) }}">🕘 History</a>
+  </div>
+  {% include "_grid_dates.html" %}
+</section>
+{% if not can_edit %}<div class="alert warning">🔒 Read-only: this grid belongs to {{ grid.owner }}.</div>{% endif %}

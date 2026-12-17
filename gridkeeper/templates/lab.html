@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% from "_help.html" import help %}
+{% block content %}
+<div class="page-head">
+  <div class="page-head-l">
+    <h2>🧪 My Lab</h2>
+    {% call help('mylab-help', '🧪 My Lab') %}
+      <p>As a group admin you can edit all of your lab's grids, decide who may fill which of the lab's pucks, make other members
+        group admins, and decide whether other labs may see that your grids exist.</p>
+      <p>If a facility admin allows it, you can also register new people in your lab. Their accounts are never admin accounts.
+        Taking the group admin role away and removing people from the lab stay with facility admins.</p>
+      <p>A <b>shared</b> puck can be filled by every member of the lab; an <b>assigned</b> one only by that person and the group admins.
+        Pucks are given to the lab by a facility admin, who also decides who is in the lab.</p>
+      <p>Other labs never see your grids' content: in shared racks they see a grid's ID at most. With <b>Hide from other labs</b> on,
+        they see only that a slot is occupied.</p>
+    {% endcall %}
+  </div>
+</div>
+{% for lab in lab_list %}
+<section class="vcard lab-card" style="--lab: {{ lab.color }}">
+  <div class="sec-head"><h3><i class="lab-dot" style="background: {{ lab.color }}"></i>{{ lab.title }} <span class="caption">{{ lab.code }}</span></h3>
+    <span class="grow"></span>
+    {% if multi_lab() %}
+    <form method="post" action="{{ url_for('lab.visibility', lab_id=lab.id) }}" class="inline-form">
+      <input type="hidden" name="hidden" value="{{ '0' if lab.hidden else '1' }}">
+      <label class="check" title="Other labs then don't even see your grid IDs">
+        <input type="checkbox" {{ 'checked' if lab.hidden }} onchange="this.form.requestSubmit()"> Hide from other labs</label>
+    </form>
+    {% endif %}
+  </div>
+  <p class="caption">{{ lab.n_grids }} grid{{ 's' if lab.n_grids != 1 }} · {{ lab.members|length }} member{{ 's' if lab.members|length != 1 }} ·
+    {{ lab.pucks|length }} puck{{ 's' if lab.pucks|length != 1 }}</p>
+  <div class="admin-grid two">
+    <div>
+      <h4 class="an-h">🧊 Pucks</h4>
+      {% if lab.pucks %}
+      <table class="simple lab-members">
+        <thead><tr><th>Puck</th><th>Boxes</th><th>Who may fill it</th></tr></thead>
+        <tbody>{% for pk in lab.pucks %}
+          <tr>
+            <td><a class="puck-chip" href="{{ url_for('inventory.boxes') }}#puck-{{ pk.puck_id }}"><i style="background: {{ puck_color(pk.puck_id) }}"></i>{{ pk.puck_id }}</a></td>
+            <td>{{ pk.n_boxes }} / 12</td>
+            <td>
+              <form method="post" action="{{ url_for('lab.assign_puck', lab_id=lab.id) }}" class="inline-form">
+                <input type="hidden" name="puck" value="{{ pk.puck_id }}">
+                <select name="user_id" data-autosubmit aria-label="Who may fill puck {{ pk.puck_id }}">
+                  <option value="">Everyone in the lab</option>
+                  {% for m in lab.members %}<option value="{{ m.id }}" {{ 'selected' if m.id == pk.user_id }}>{{ m.email }} ({{ m.initials }})</option>{% endfor %}
+                </select>
+              </form>
+            </td>
+          </tr>{% endfor %}</tbody>
+      </table>
+      {% else %}<p class="caption">The lab has no pucks of its own yet; a facility admin gives them out. General pucks can be used by everyone.</p>{% endif %}
+    </div>
+    <div>
+      <h4 class="an-h">👥 Members</h4>
+      <table class="simple lab-members">
+        <tbody>{% for m in lab.members %}
+          <tr><td><span class="box-chip" style="background: {{ box_color(m.initials) }}">{{ m.initials }}</span> {{ m.email }}</td>
+            <td><span class="role-tag {{ 'admin' if m.role == 'group_admin' }}">{{ 'Group Admin' if m.role == 'group_admin' else 'Member' }}</span></td>
+            <td>{% if m.role != 'group_admin' %}
+              <form method="post" action="{{ url_for('lab.promote', lab_id=lab.id) }}" data-confirm-ok="Make Group Admin"
+                    data-confirm="Make {{ m.email }} a group admin of {{ lab.title }}? They can then edit all of the lab's grids and manage the lab like you. Only a facility admin can take the role away again.">
+                <input type="hidden" name="user_id" value="{{ m.id }}">
+                <button class="btn small" title="Make {{ m.email }} a group admin">Make Group Admin</button>
+              </form>{% endif %}</td></tr>
+        {% else %}<tr><td class="caption" colspan="3" style="text-align: left">No members yet.</td></tr>{% endfor %}</tbody>
+      </table>
+      {% if lab.may_register or user.role == 'admin' %}
+      <form method="post" action="{{ url_for('lab.register', lab_id=lab.id) }}" class="lab-register">
+        <h4 class="an-h">➕ Register a New Member</h4>
+        <div class="lab-register-fields">
+          <label>Email<input type="email" name="email" required autocomplete="off"></label>
+          <label title="1–4 letters or digits; they start the person's grid IDs">Initials<input name="initials" maxlength="4" required class="code-in" autocomplete="off"></label>
+          <label>Name <span class="caption">(optional)</span><input name="name" maxlength="80" autocomplete="off"></label>
+          <label>First password<input type="password" name="password" minlength="{{ min_len }}" required autocomplete="new-password"></label>
+        </div>
+        <p class="caption">A plain account in {{ lab.title }} only, never an admin. They can change the password under ⚙️ Settings.</p>
+        <button class="btn primary">Register</button>
+      </form>
+      {% else %}<p class="caption">A facility admin adds people to the lab.</p>{% endif %}
+    </div>
+  </div>
+</section>
+{% endfor %}
+{% endblock %}

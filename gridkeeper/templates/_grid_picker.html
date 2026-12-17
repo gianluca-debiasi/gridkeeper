@@ -1,0 +1,94 @@
+{# Sidebar picker for Screening and Acquisition: user and puck filters -> box tabs -> clickable grid box.
+   Expects users, sel_user, pucks, sel_puck, filtered, grid, grids, nav (views.common.box_nav) #}
+{% from "_gridbox.html" import gridbox with context %}
+{% if not grids %}
+  <div class="alert warning">No grids found in database.</div>
+{% else %}
+<form method="get" class="side-form picker-filters">
+  <select name="user" data-autosubmit data-clear="grid" aria-label="Filter by user">
+    {% for u in users %}<option value="{{ u }}" {{ 'selected' if u == sel_user }}>{{ 'All users' if u == 'All' else 'User ' ~ u }}</option>{% endfor %}
+  </select>
+  {% if pucks|length > 1 %}
+  <select name="puck" data-autosubmit data-clear="grid" aria-label="Filter by puck">
+    {% for p in pucks %}<option value="{{ p }}" {{ 'selected' if p == sel_puck }}>{{ 'All pucks' if p == 'All' else 'Puck ' ~ p }}</option>{% endfor %}
+  </select>
+  {% endif %}
+  <select name="em" data-autosubmit data-clear="grid" aria-label="Filter by SPA or cryo-ET">
+    <option value="All">SPA and Cryo-ET grids</option>
+    {% for k, m in MODES.items() %}<option value="{{ k }}" {{ 'selected' if g.pick_em == k }}>{{ m.icon }} {{ m.label }} only</option>{% endfor %}
+  </select>
+</form>
+
+{% if not filtered %}
+  <div class="alert info">No grids match these filters.</div>
+{% else %}
+  {% set cur = nav.current %}
+  {% if nav.boxes %}
+  {% set n_retired = nav.boxes|selectattr('retired')|list|length %}
+  <div class="car-head">
+    <span class="nav-label">Grid boxes</span>
+    <select class="car-jump" aria-label="Jump to box">
+      {% for b in nav.boxes %}
+      <option value="{{ b.key }}" {{ 'selected' if cur and cur.key == b.key }} {{ 'data-retired' if b.retired }}>
+        {%- set pk = puck_of(b.falcon, b.box) %}
+        {{- b.key }} ({{ b.count }} grid{{ 's' if b.count != 1 }}{{ ', discarded' if b.retired }}){% if pk %} · {{ pk[0] }}·{{ pk[1] }}{% endif %}</option>
+      {% endfor %}
+    </select>
+  </div>
+  {# Vertical carousel: the open box in the middle, its neighbours peeking above and below.
+     Scroll, arrow keys or click a neighbour to turn; click a filled slot to open that grid. #}
+  <div class="carousel" tabindex="0" aria-label="Grid boxes: scroll or use the arrow keys to browse">
+    <button type="button" class="car-btn up" aria-label="Previous box">▲</button>
+    <div class="car-track">
+      {% for b in nav.boxes %}
+      {#- each drawing waits in a <template> until the carousel comes near it (app.js): with hundreds of boxes,
+          drawing them all made every page switch to Screening or Acquisition stutter #}
+      <div class="car-item" data-key="{{ b.key }}" {{ 'data-retired' if b.retired }} {{ 'data-current' if cur and cur.key == b.key }} hidden>
+        <template>{{ gridbox(b.falcon, b.box, b.slots, grid.slot_number|int if cur and cur.key == b.key else None, nav=true) }}</template>
+      </div>
+      {% endfor %}
+    </div>
+    <button type="button" class="car-btn down" aria-label="Next box">▼</button>
+  </div>
+  <div class="car-foot">
+    <span class="car-pos"></span>
+    {% if n_retired %}
+    <label class="car-retired" title="Boxes whose grids are all discarded">
+      <input type="checkbox" class="car-show-retired"> Show discarded boxes ({{ n_retired }})</label>
+    {% endif %}
+  </div>
+  {% endif %}
+
+  {% if grid %}
+  <div class="picker-card">
+    <div><code>{{ grid.grid_id }}</code>
+      <span class="badge" style="background: {{ STATUS_COLORS.get(grid.status or 'New', '#7f8c8d') }}">{{ grid.status or 'New' }}</span></div>
+    <div class="picker-sub">{{ grid.sample_name or '—' }}{% if grid.ice_quality %} · {{ grid.ice_quality }}{% endif %}</div>
+    {% set pk = puck_of(cur.falcon, cur.box) if cur else None %}
+    {% if pk %}<div class="picker-sub">Box {{ cur.key }} in <a class="puck-chip" href="{{ url_for('inventory.boxes') }}#puck-{{ pk[0] }}" title="Puck {{ pk[0] }}, position {{ pk[1] }}"><i style="background: {{ puck_color(pk[0]) }}"></i>{{ pk[0] }}·{{ pk[1] }}</a></div>{% endif %}
+  </div>
+  {% endif %}
+
+  <div class="legend">
+    {% for st, col in STATUS_COLORS.items() %}<span><i style="background: {{ col }}"></i>{{ st }}</span>{% endfor %}
+  </div>
+
+  {% if nav.loose %}
+  <div class="nav-label picker-label">Not in a box</div>
+  <div class="loose-list">
+    {% for g in nav.loose %}
+    <a href="?grid={{ g.grid_id|urlencode }}" class="{{ 'active' if grid and g.grid_id == grid.grid_id }}">{{ g.grid_id }}</a>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  <details class="picker-list">
+    <summary>All Grids as a List</summary>
+    <form method="get">
+      <select name="grid" data-autosubmit aria-label="Select grid">
+        {% for g in filtered %}<option value="{{ g.grid_id }}" {{ 'selected' if grid and g.grid_id == grid.grid_id }}>{{ g.grid_id }} ({{ g.sample_name }})</option>{% endfor %}
+      </select>
+    </form>
+  </details>
+{% endif %}
+{% endif %}

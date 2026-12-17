@@ -1,0 +1,6 @@
+{# Vitrification's pages: plan, create, edit. Expects: tab (0, 1 or 2) #}
+<nav class="seg page-tabs" aria-label="Plan, create or edit" style="--n: 3; --i: {{ tab }}"><span class="seg-knob" aria-hidden="true"></span>
+  {% for endpoint, label in (('freezing.plan', '📝 Plan Grids'), ('freezing.create', '🆕 Create Grid'), ('freezing.edit', '✏️ Edit Grid')) %}
+  <a {% if loop.index0 == tab %}class="active" aria-current="page"{% endif %} href="{{ url_for(endpoint) }}">{{ label }}</a>
+  {% endfor %}
+</nav>

@@ -1,0 +1,33 @@
+{#
+  Boxes in pucks whose grids are all gone (deleted to the Trash, or moved out), which nobody has decided about yet:
+  bin them or keep them empty where they are, ticked ones at once. Shown on the start screen and the Puck Inventory.
+  back: "home" or "boxes", where to come back to.
+#}
+{% macro empty_boxes_panel(boxes, back) %}
+{% if boxes %}
+<section class="empty-boxes" aria-labelledby="eb-title-{{ back }}">
+  <form method="post" action="{{ url_for('inventory.empty_boxes') }}">
+    <input type="hidden" name="back" value="{{ back }}">
+    <div class="eb-head">
+      <h3 id="eb-title-{{ back }}">📦 {{ boxes|length }} empty box{{ 'es' if boxes|length != 1 }} in pucks</h3>
+      <span class="caption">Their grids were deleted or moved out. Bin the boxes to free their positions, or keep them empty where they are.</span>
+    </div>
+    <div class="eb-list">
+      {% for b in boxes %}
+      <label class="eb-box" title="{{ b.key }}: puck {{ b.puck }}, position {{ b.pos }}{% if b.n_trash %} · {{ b.n_trash }} of its grids in the Trash{% endif %}">
+        <input type="checkbox" name="box" value="{{ b.falcon }}/{{ b.box }}" checked>
+        <span class="box-chip" style="background: {{ box_color(b.falcon) }}">{{ b.key }}</span>
+        <a href="{{ url_for('inventory.boxes') }}#puck-{{ b.puck }}" class="caption">{{ b.puck }} · {{ b.pos }}</a>
+      </label>
+      {% endfor %}
+    </div>
+    <div class="eb-actions">
+      {% if boxes|length > 1 %}<button type="button" class="btn small ghost eb-all">Untick All</button>{% endif %}
+      <span class="grow"></span>
+      <button class="btn small" name="action" value="keep" title="They stay in their puck positions, empty, and aren't pointed out again">Keep Empty</button>
+      <button class="btn small danger" name="action" value="bin" data-confirm-btn="Bin the ticked boxes? Their puck positions are free again. Their grids in the Trash, if restored, come back without a box." data-confirm-ok="Bin Boxes">🗑️ Bin</button>
+    </div>
+  </form>
+</section>
+{% endif %}
+{% endmacro %}

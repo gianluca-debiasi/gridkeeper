@@ -1,0 +1,543 @@
+{% extends "base.html" %}
+{% from "_person.html" import chip with context %}
+{% block sidebar %}
+<div class="inv-tools">
+    <section class="side-sec">
+      <div class="side-sec-head"><h4>📤 Export</h4>
+        <button type="button" class="help-btn" popovertarget="exp-help" aria-label="About exporting" title="About exporting">?</button></div>
+      <div class="seg block fmt" role="radiogroup" aria-label="Export format">
+        <label title="Excel workbook (.xlsx)"><input type="radio" name="exp-format" value="xlsx" checked><span>Excel</span></label>
+        <label title="Comma-separated text (.csv)"><input type="radio" name="exp-format" value="csv"><span>CSV</span></label>
+      </div>
+      <form method="post" action="{{ url_for('inventory.export') }}" class="export" data-kind="filtered" data-nokeep>
+        <input type="hidden" name="kind" value="filtered"><input type="hidden" name="format" value="xlsx">
+        <button class="btn block" id="exp-filtered" {{ 'disabled' if not rows }}>⬇️ Export Filtered</button>
+      </form>
+    </section>
+    <div popover id="exp-help" class="help-pop">
+      <h4>📤 Exporting</h4>
+      <p>Export Filtered saves the grids the table shows right now, with your search and filters applied.</p>
+      <p>To export only some grids, tick them in the table and use ⬇️ Export in the bar that appears.</p>
+      <p>To tick several rows at once, Ctrl-click (⌘-click on a Mac) single rows, or Shift-click to tick every row from the last one clicked.</p>
+      <p>The file has one row per dataset session; grids without sessions get one row. It can be imported again.</p>
+    </div>
+
+    <section class="side-sec">
+      <div class="side-sec-head"><h4>📥 Import</h4>
+        <button type="button" class="help-btn" popovertarget="imp-help" aria-label="About importing" title="About importing">?</button></div>
+      <a class="btn block" href="{{ url_for('inventory.template') }}" title="An empty spreadsheet with every column the import understands">⬇️ Download Template</a>
+      <form method="post" action="{{ url_for('inventory.bulk_import') }}" enctype="multipart/form-data" class="imp-form">
+        <label class="file" data-drop>
+          <span>📄 Drop the filled sheet here<br><small>or click to choose (.xlsx or .csv)</small></span>
+          <input type="file" name="file" accept=".xlsx,.csv" required id="imp-file">
+        </label>
+        <div id="imp-opts" hidden>
+          <div class="field-label">Grid IDs already in the system</div>
+          <div class="seg" role="radiogroup" aria-label="Grids that already exist">
+            <label title="Leave grids that are already in the database as they are"><input type="radio" name="mode" value="skip" checked><span>Skip</span></label>
+            <label title="Update grids that are already in the database (only your own, or any as admin)"><input type="radio" name="mode" value="overwrite"><span>Update</span></label>
+          </div>
+          <button class="btn primary block">🚀 Import</button>
+        </div>
+      </form>
+    </section>
+    <div popover id="imp-help" class="help-pop">
+      <h4>📥 Importing</h4>
+      <p>Fill in the template (or a file exported from here) and drop it on the upload box to add or update many grids at once.</p>
+      <p>Repeat a Grid ID on several rows to add several sessions; leave Dataset Collection ID blank to get a new ID.</p>
+      <p>New grids are registered to you. Grids that already exist are skipped, or updated if you choose Update;
+        updating needs you to own the grid, or be an admin, and keeps its owner.</p>
+      <p>Before anything is saved, every row is checked and problems are listed.</p>
+    </div>
+</div>
+{% endblock %}
+{% block content %}
+{% set FIRST_ROWS = 60 %}
+{% set U = {'edit': url_for('freezing.edit'), 'screen': url_for('screening.index'),
+            'acq': url_for('acquisition.index'), 'new': url_for('freezing.create')} %}
+<div class="page-head">
+  <h2>📦 Grid Inventory</h2>
+  <a class="btn small" href="{{ url_for('inventory.trash') }}">🗑️ Trash <span class="tab-n">{{ n_trash }}</span></a>
+</div>
+
+{% if rows %}
+<section class="inv-toolbar">
+  <label class="inv-search" title="All words must match. Searches IDs, sample, buffer, detergent / additive, concentration, grid type, notes, ice quality and session parameters.">
+    <span aria-hidden="true">🔍</span><input id="f-search" type="search" placeholder="Search IDs, samples, buffers, notes… e.g. b-OG 0.33" aria-label="Search everything"></label>
+  <select id="f-user" aria-label="Author"><option value="">All authors</option>
+    {% for a in authors %}{% set p = person(a) %}<option value="{{ a }}">{{ a }}{% if p and p.name %} · {{ p.name }}{% endif %}</option>{% endfor %}</select>
+  <input id="f-falcon" placeholder="Falcon / Puck" aria-label="Falcon or puck" title="Where the grid's box is: a falcon tube's initials or a puck ID">
+  <span class="inv-count"><button type="button" class="link-btn" id="cols-reset" title="Put the table's columns back in their usual order" hidden>↺ Columns</button>
+    <b id="count">{{ rows|length }}</b> grids</span>
+  <div class="st-chips" role="group" aria-label="Filter by status">
+    <input type="hidden" id="f-status">
+    <button type="button" class="st-chip" data-st="" aria-pressed="true">All <b></b></button>
+    {% for s in statuses %}<button type="button" class="st-chip" data-st="{{ s }}" aria-pressed="false"
+      style="--c: {{ STATUS_COLORS.get(s, '#7f8c8d') }}"><i></i>{{ s }} <b></b></button>{% endfor %}
+  </div>
+</section>
+{% endif %}
+
+<div class="cols-inv">
+  <section>
+    {% if not rows %}
+      <div class="empty-state">
+        <div class="empty-icon">📦</div>
+        <p>No grids yet.</p>
+        <p class="caption">Freeze one in Vitrification, or import many at once with 📥 Import from a Spreadsheet in the sidebar.</p>
+      </div>
+    {% else %}
+    <div class="table-wrap">
+      <table class="grid-table" id="inv">
+        <thead><tr>
+          <th class="cb" data-col="cb"><input type="checkbox" id="select-all" title="Select all (filtered)"></th>
+          <th data-col="id" data-sort="id" title="Starts with the initials of the person who froze it">Grid ID</th>
+          <th data-col="by" data-sort="user" title="Who froze it (click the initials for name and email)">By</th>
+          <th data-col="sample" data-sort="sample">Sample</th>
+          <th data-col="open">Open</th>
+          <th data-col="status" data-sort="status">Status</th>
+          <th data-col="mode" data-sort="mode" title="Single-particle analysis or cryo-electron tomography">Type</th>
+          <th data-col="ds" data-sort="ds" title="Dataset IDs of its sessions">Datasets</th>
+          <th data-col="box" data-sort="box" title="Grid box (owner initials - box number), coloured per person">Box</th>
+          <th data-col="frozen" data-sort="frozen" class="col-frozen" title="Day the grid was plunge-frozen">Frozen</th>
+          <th data-col="modified" data-sort="modified" class="col-mod" title="Last change to the record (any tab)">Modified</th>
+        </tr></thead>
+        <tbody>
+        {#- Only the first screenful goes straight into the table; the rest wait in a <template> and are added
+            (hidden, so they cost no layout) by the script below, then shown just after the page has appeared. -#}
+        {%- for r in rows %}{% if loop.index0 == FIRST_ROWS %}<template id="inv-more">{% endif -%}
+          <tr data-id="{{ r.grid_id }}" data-sample="{{ r.sample_name or '' }}" data-status="{{ r.status or '' }}"
+              data-ds="{{ r.dataset_ids }}" data-user="{{ r.author }}" data-falcon="{{ r.falcon }}" data-puck="{{ r.puck }}" data-mode="{{ MODES[r.mode].label }}" data-text="{{ r.search }}"
+              data-frozen="{{ r.frozen_on or '' }}" data-modified="{{ r.updated_at or '' }}" data-box="{{ r.box_key }}">
+            {#- #}<td class="cb"><input type="checkbox" class="row-cb" value="{{ r.grid_id }}" aria-label="Select {{ r.grid_id }}"></td>
+            <td><a href="#" class="inspect" data-id="{{ r.grid_id }}">🔍 {{ r.grid_id }}</a></td>
+            <td class="by">{{ chip(r.owner or r.author, small=true) }}</td>
+            <td class="sample">{{ r.sample_name or '' }}</td>
+            {%- set q = r.grid_id|urlencode %}
+            <td class="actions">
+              {#- #}<a href="{{ U.edit }}?grid={{ q }}" title="Freeze workflow">❄️</a>
+              {#- #}<a href="{{ U.screen }}?grid={{ q }}" title="Screen workflow">🔬</a>
+              {#- #}<a href="{{ U.acq }}?grid={{ q }}" title="Acquisition/Processing">📷</a>
+              {#- #}<a href="{{ U.new }}?from={{ q }}" title="New grid with the same parameters">⧉</a>
+            {#- #}</td>
+            <td><span class="badge" style="background:{{ STATUS_COLORS.get(r.status, '#7f8c8d') }}">{{ r.status or '' }}</span></td>
+            <td><span class="type-tag {{ r.mode }}">{{ MODES[r.mode].label }}</span></td>
+            <td class="ds">{{ r.dataset_ids }}</td>
+            <td><span class="box-chip" style="background: {{ box_color(r.falcon) }}"
+                  {% if r.moved_from %}title="Moved here, originally {{ r.moved_from }}"{% endif %}>{{ r.box_key }}{% if r.moved_from %} ↪{% endif %}</span></td>
+            <td class="date col-frozen">{{ r.frozen_on|day }}</td>
+            <td class="date col-mod">{{ r.updated_at|when(true) }}</td>
+          </tr>
+        {%- endfor %}{% if rows|length > FIRST_ROWS %}</template>{% endif %}
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
+  </section>
+
+  <aside class="side-panel">
+    {% if rows %}
+    <div id="inspector">
+      <div class="insp-empty"><span aria-hidden="true">🔍</span><p>Click a grid to see its details here.</p>
+        <p class="caption">Where it is stored, its parameters, screening, sessions and history.</p></div>
+    </div>
+    {% endif %}
+  </aside>
+</div>
+{% if rows %}
+<div class="sel-dock" id="bulk-panel" hidden>
+  <div class="sel-bar" role="region" aria-label="Selected grids">
+    <span class="sel-count"><b class="sel-n">0</b> selected<span class="caption sel-hidden" hidden></span></span>
+    <form method="post" action="{{ url_for('inventory.bulk') }}" id="bulk-form" class="sel-form">
+      <select name="status" required aria-label="New status for the selected grids">
+        <option value="" selected disabled>Set status…</option>
+        {% for s in statuses %}<option>{{ s }}</option>{% endfor %}</select>
+      <button class="btn small primary" name="action" value="status">Apply Status</button>
+      <button class="btn small" name="action" value="wipe" id="wipe-btn" formnovalidate>🗑️ Move to Trash</button>
+    </form>
+    <form method="post" action="{{ url_for('inventory.export') }}" class="export" data-kind="selected" data-nokeep>
+      <input type="hidden" name="kind" value="selected"><input type="hidden" name="format" value="xlsx">
+      <button class="btn small" id="exp-selected" disabled title="In the format chosen under 📤 Export">⬇️ Export</button>
+    </form>
+    <button type="button" class="icon-btn sm" id="sel-clear" title="Clear the selection" aria-label="Clear the selection">✕</button>
+  </div>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+(() => {
+  // bulk import works with an empty inventory too (that's when it's needed most)
+  document.getElementById('imp-file')?.addEventListener('change', e =>
+    document.getElementById('imp-opts').hidden = !e.target.files.length);
+  const tbody = document.querySelector('#inv tbody');
+  if (!tbody) return;
+  const $ = id => document.getElementById(id);
+  // The rows past the first screenful arrive in a <template>: add them now, hidden, so filters, counts and
+  // selection see every grid, and show them once the page is on screen (laying out ~1000 rows takes a while).
+  const more = $('inv-more'), late = more ? [...more.content.children] : [];
+  late.forEach(r => { r.hidden = true; r.late = true; });
+  if (more) { tbody.append(more.content); more.remove(); }
+  const rows = [...tbody.rows];
+  let waiting = late.length > 0;
+  const selected = new Set();
+  const store = (k, v) => { try { v === undefined ? sessionStorage.removeItem(k) : sessionStorage.setItem(k, v); } catch (e) {} };
+  const load = k => { try { return sessionStorage.getItem(k); } catch (e) { return null; } };
+
+  // ---- filters (instant, client-side) ----
+  const visible = () => rows.filter(r => !r.hidden);
+  function applyFilters() {
+    const q = $('f-search').value.trim().toLowerCase(), st = $('f-status').value,
+          us = $('f-user').value, fa = $('f-falcon').value.trim().toLowerCase();
+    const terms = q.split(/\s+/).filter(Boolean);
+    let n = 0;
+    const counts = {'': 0};
+    for (const r of rows) {
+      const d = r.dataset;
+      const rest = terms.every(t => d.text.includes(t)) && (!us || d.user === us) && (!fa || d.falcon.toLowerCase().includes(fa) || d.puck.toLowerCase().includes(fa));
+      if (rest) { counts[''] += 1; counts[d.status] = (counts[d.status] || 0) + 1; }  // what each status chip would show
+      const ok = rest && (!st || d.status === st);
+      r.hidden = !ok || (waiting && r.late); if (ok) n++;
+    }
+    document.querySelectorAll('.st-chip').forEach(c => {
+      c.setAttribute('aria-pressed', c.dataset.st === st);
+      c.querySelector('b').textContent = counts[c.dataset.st] || 0;
+      c.classList.toggle('zero', !counts[c.dataset.st]);
+    });
+    $('count').textContent = n;
+    $('exp-filtered').disabled = n === 0;
+    renderSel();
+    store('inv-filters', JSON.stringify([q, st, us, fa]));
+  }
+  ['f-search', 'f-falcon'].forEach(id => $(id).addEventListener('input', applyFilters));
+  $('f-user').addEventListener('change', applyFilters);
+  document.querySelector('.st-chips').addEventListener('click', e => {
+    const c = e.target.closest('.st-chip'); if (!c) return;
+    $('f-status').value = c.dataset.st; applyFilters();
+  });
+
+  // ---- selection ----
+  // Ticked rows that a filter hides stay ticked (for when the filter is cleared), but bulk actions and
+  // "Export Selected" only ever act on the ticked rows you can see.
+  const chosen = () => visible().filter(r => selected.has(r.dataset.id)).map(r => r.dataset.id);
+  function renderSel() {
+    const n = chosen().length, hidden = selected.size - n;
+    document.querySelectorAll('.sel-n').forEach(e => e.textContent = n);
+    const note = document.querySelector('.sel-hidden');
+    note.hidden = !hidden;
+    note.textContent = hidden ? ` (+${hidden} hidden by the filters, left out)` : '';
+    $('exp-selected').disabled = n === 0;
+    $('bulk-panel').hidden = n === 0;
+    rows.forEach(r => r.classList.toggle('picked', selected.has(r.dataset.id)));
+    syncSelectAll();
+    store('inv-selected', JSON.stringify([...selected]));
+  }
+  function syncSelectAll() {
+    const vis = visible();
+    const all = vis.length > 0 && vis.every(r => selected.has(r.dataset.id));
+    $('select-all').checked = all;
+    $('select-all').indeterminate = !all && vis.some(r => selected.has(r.dataset.id));
+  }
+  tbody.addEventListener('change', e => {
+    if (!e.target.classList.contains('row-cb')) return;
+    e.target.checked ? selected.add(e.target.value) : selected.delete(e.target.value);
+    renderSel();
+  });
+  // Shift-click a checkbox: apply its new state to every visible row since the last one clicked.
+  // On the rest of a row, like in a file list: Ctrl-click (⌘-click on a Mac) ticks or unticks that row, Shift-click
+  // ticks every visible row from the last one clicked to this one. Neither opens the inspector.
+  let lastCb = null;
+  const pick = (tr, on) => {
+    const x = tr.querySelector('.row-cb'); x.checked = on;
+    on ? selected.add(x.value) : selected.delete(x.value);
+  };
+  function rowClick(e, tr) {
+    if (e.shiftKey && lastCb) {
+      const vis = visible(), here = vis.indexOf(tr), from = vis.indexOf(lastCb);
+      if (here >= 0 && from >= 0) {
+        const [a, b] = from < here ? [from, here] : [here, from];
+        vis.slice(a, b + 1).forEach(r => pick(r, true));
+        renderSel();
+        return;
+      }
+    }
+    pick(tr, !selected.has(tr.dataset.id));
+    lastCb = tr;
+    renderSel();
+  }
+  const mod = e => e.shiftKey || e.metaKey || e.ctrlKey;
+  // macOS turns Ctrl-click into a right click: there it selects too, instead of opening the menu
+  tbody.addEventListener('contextmenu', e => {
+    const tr = e.target.closest('tr[data-id]');
+    if (!tr || !e.ctrlKey || e.target.closest('td.cb, td.actions, input')) return;
+    e.preventDefault(); rowClick(e, tr);
+  });
+  tbody.addEventListener('click', e => {
+    const cb = e.target.closest('.row-cb');
+    if (!cb) return;
+    const vis = visible(), here = vis.indexOf(cb.closest('tr')), from = lastCb ? vis.indexOf(lastCb) : -1;
+    if (e.shiftKey && from >= 0 && here >= 0) {
+      const [a, b] = from < here ? [from, here] : [here, from];
+      for (const r of vis.slice(a, b + 1)) {
+        const x = r.querySelector('.row-cb'); x.checked = cb.checked;
+        cb.checked ? selected.add(x.value) : selected.delete(x.value);
+      }
+      renderSel();
+    }
+    lastCb = cb.closest('tr');
+  });
+  // Shift-clicking would otherwise also highlight the text in between.
+  tbody.addEventListener('mousedown', e => { if (e.shiftKey && e.target.closest('tr[data-id]')) e.preventDefault(); });
+  $('sel-clear').addEventListener('click', () => {
+    selected.clear(); rows.forEach(r => r.querySelector('.row-cb').checked = false); renderSel();
+  });
+  $('select-all').addEventListener('change', e => {
+    for (const r of visible()) {
+      const cb = r.querySelector('.row-cb'); cb.checked = e.target.checked;
+      e.target.checked ? selected.add(cb.value) : selected.delete(cb.value);
+    }
+    renderSel();
+  });
+
+  // ---- forms that need the id list ----
+  const addIds = (form, ids) => {
+    form.querySelectorAll('input[name=ids]').forEach(i => i.remove());
+    ids.forEach(id => { const i = document.createElement('input'); i.type = 'hidden'; i.name = 'ids'; i.value = id; form.append(i); });
+  };
+  document.querySelectorAll('form.export').forEach(f => f.addEventListener('submit', () => {
+    f.elements.format.value = document.querySelector('input[name=exp-format]:checked').value;
+    addIds(f, f.dataset.kind === 'selected' ? chosen() : visible().map(r => r.dataset.id));
+  }));
+  $('bulk-form').addEventListener('submit', async e => {
+    const f = $('bulk-form'), ids = chosen();
+    addIds(f, ids);
+    if (e.submitter && e.submitter.value === 'wipe') {
+      e.preventDefault();
+      if (await askConfirm(`Move ${ids.length} grid record(s) to the Trash? You can restore them from there.`, 'Move to Trash'))
+        submitForm(f, e.submitter);
+    }
+  });
+
+  // ---- columns: drag a header onto another to move it there (remembered in this browser) ----
+  const head = document.querySelector('#inv thead tr');
+  const DEFAULT = [...head.cells].map(th => th.dataset.col);
+  const arrange = order => {
+    const want = order.filter(k => DEFAULT.includes(k) && k !== 'cb');
+    // a column the saved order doesn't know yet (added in an update) goes in after the one it usually follows
+    DEFAULT.forEach((k, i) => {
+      if (k === 'cb' || want.includes(k)) return;
+      const before = DEFAULT.slice(0, i).reverse().find(x => want.includes(x));
+      want.splice(before ? want.indexOf(before) + 1 : 0, 0, k);
+    });
+    want.unshift('cb');                                  // the tick boxes stay first
+    const now = [...head.cells].map(th => th.dataset.col), idx = want.map(k => now.indexOf(k));
+    for (const tr of [head, ...rows]) { const cells = [...tr.cells]; tr.append(...idx.map(i => cells[i])); }
+    $('cols-reset').hidden = want.join() === DEFAULT.join();
+  };
+  const saveCols = () => { try { localStorage.setItem('inv-cols', JSON.stringify([...head.cells].map(th => th.dataset.col))); } catch (e) {} };
+  let dragCol = null;
+  [...head.cells].forEach(th => {
+    if (th.dataset.col === 'cb') return;
+    th.draggable = true;
+    th.title = (th.title ? th.title + '. ' : '') + 'Drag to move this column';
+  });
+  head.addEventListener('dragstart', e => {
+    const th = e.target.closest('th[draggable=true]'); if (!th) return;
+    dragCol = th.dataset.col; th.classList.add('col-lifted');
+    e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', dragCol);
+  });
+  const clearDrop = () => head.querySelectorAll('.col-before, .col-after, .col-lifted').forEach(t => t.classList.remove('col-before', 'col-after', 'col-lifted'));
+  const sideOf = (th, e) => { const r = th.getBoundingClientRect(); return e.clientX < r.left + r.width / 2 ? 'before' : 'after'; };
+  head.addEventListener('dragover', e => {
+    const th = e.target.closest('th'); if (!dragCol || !th || th.dataset.col === 'cb' || th.dataset.col === dragCol) return;
+    e.preventDefault();
+    head.querySelectorAll('.col-before, .col-after').forEach(t => t.classList.remove('col-before', 'col-after'));
+    th.classList.add('col-' + sideOf(th, e));
+  });
+  head.addEventListener('drop', e => {
+    const th = e.target.closest('th'); if (!dragCol || !th || th.dataset.col === 'cb' || th.dataset.col === dragCol) return;
+    e.preventDefault();
+    const order = [...head.cells].map(t => t.dataset.col).filter(k => k !== dragCol);
+    order.splice(order.indexOf(th.dataset.col) + (sideOf(th, e) === 'after' ? 1 : 0), 0, dragCol);
+    arrange(order); saveCols();
+  });
+  head.addEventListener('dragend', () => { dragCol = null; clearDrop(); });
+  $('cols-reset').addEventListener('click', () => { arrange(DEFAULT); try { localStorage.removeItem('inv-cols'); } catch (e) {} });
+  try { const saved = JSON.parse(localStorage.getItem('inv-cols') || 'null'); if (saved) arrange(saved); } catch (e) {}
+
+  // ---- sorting ----
+  let sortKey = null, asc = true;
+  document.querySelectorAll('#inv th[data-sort]').forEach(th => th.addEventListener('click', () => {
+    const k = th.dataset.sort;
+    asc = sortKey === k ? !asc : true; sortKey = k;
+    document.querySelectorAll('#inv th').forEach(h => h.classList.remove('asc', 'desc'));
+    th.classList.add(asc ? 'asc' : 'desc');
+    const coll = new Intl.Collator(undefined, {numeric: true, sensitivity: 'base'});
+    rows.sort((a, b) => coll.compare(a.dataset[k], b.dataset[k]) * (asc ? 1 : -1));
+    tbody.append(...rows);
+  }));
+
+  // ---- inspector ----
+  let inspecting = null;
+  async function inspect(id, reveal = true) {
+    inspecting = id;
+    const r = await fetch('{{ url_for("inventory.inspect", grid_id="__ID__") }}'.replace('__ID__', encodeURIComponent(id)),
+                          {headers: {'X-Requested-With': 'fetch'}});
+    const html = await r.text();
+    if (inspecting !== id) return;  // a later click won: don't let this slower answer replace it
+    $('inspector').innerHTML = html;
+    localizeTimes($('inspector'));
+    showTab(load('inv-tab') || 'storage');
+    lineSizes.disconnect();
+    const bar = $('inspector').querySelector('.insp-tabs'); if (bar) lineSizes.observe(bar);
+    rows.forEach(x => x.classList.toggle('inspected', x.dataset.id === id));
+    store('inv-inspect', id);
+    // narrow screens show the inspector below the table: bring it into view, or the click seems to do nothing
+    if (reveal && matchMedia('(max-width: 1100px)').matches) $('inspector').scrollIntoView({block: 'start', behavior: 'smooth'});
+  }
+  // Clicking anywhere on a row opens the inspector — except the checkbox and the quick-action links.
+  tbody.addEventListener('click', e => {
+    if (e.target.closest('td.cb, td.actions, input')) return;
+    const tr = e.target.closest('tr[data-id]'); if (!tr) return;
+    if (mod(e)) { e.preventDefault(); rowClick(e, tr); return; }   // selecting rows (see "selection")
+    if (window.getSelection().toString()) return;  // user is selecting text to copy
+    e.preventDefault(); inspect(tr.dataset.id);
+  });
+  tbody.addEventListener('keydown', e => {
+    if (e.key !== 'Enter' || e.target.tagName !== 'TR') return;
+    e.preventDefault(); inspect(e.target.dataset.id);
+  });
+  rows.forEach(r => r.tabIndex = 0);
+  // ---- inspector tabs (the last one picked stays picked for the next grid) ----
+  // The line under the chosen tab slides to the next one. For another grid, or when the tabs change width, it is put
+  // in place at once: it only slides once the tabs are "ready".
+  const placeLine = () => {
+    const t = $('inspector').querySelector('.insp-tab[aria-selected="true"]'), line = $('inspector').querySelector('.insp-line');
+    if (t && line) { line.style.transform = `translateX(${t.offsetLeft}px)`; line.style.width = t.offsetWidth + 'px'; }
+  };
+  const lineSizes = new ResizeObserver(([{target: bar}]) => {
+    bar.classList.remove('ready'); placeLine(); void bar.offsetWidth; bar.classList.add('ready');
+  });
+  const showTab = name => {
+    const tabs = [...$('inspector').querySelectorAll('.insp-tab')];
+    if (!tabs.some(t => t.dataset.tab === name)) name = 'storage';
+    tabs.forEach(t => t.setAttribute('aria-selected', t.dataset.tab === name));
+    placeLine();
+    $('inspector').querySelectorAll('.insp-pane').forEach(p => { p.hidden = p.dataset.pane !== name; });
+  };
+  $('inspector')?.addEventListener('click', e => {
+    const t = e.target.closest('.insp-tab'); if (!t) return;
+    showTab(t.dataset.tab); store('inv-tab', t.dataset.tab);
+  });
+  // ---- move panel (inside the inspector) ----
+  const insp = $('inspector');
+  let mvTimer = null;
+  async function mvPreview(panel) {
+    const f = panel.querySelector('.mv-falcon').value, b = parseInt(panel.querySelector('.mv-box').value, 10);
+    const out = panel.querySelector('.mv-preview');
+    const seq = panel.mvSeq = (panel.mvSeq || 0) + 1;
+    if (!(b >= 1)) { out.innerHTML = '<p class="caption">Enter a box number.</p>'; delete out.dataset.box; return; }
+    const url = '{{ url_for("inventory.box_preview", falcon="__F__", box=0) }}'.replace('__F__', encodeURIComponent(f))
+                  .replace(/\/0$/, '/' + b) + '?grid=' + encodeURIComponent(panel.dataset.grid);
+    const html = await (await fetch(url)).text();
+    if (seq !== panel.mvSeq) return;  // the box number changed meanwhile: a newer preview is on its way
+    out.innerHTML = html;
+    out.dataset.falcon = f; out.dataset.box = b;  // the slot you click belongs to this drawing
+  }
+  insp.addEventListener('toggle', e => {
+    if (e.target.matches('.move-panel') && e.target.open) mvPreview(e.target);
+  }, true);  // 'toggle' doesn't bubble
+  insp.addEventListener('input', e => {
+    const panel = e.target.closest('.move-panel'); if (!panel) return;
+    clearTimeout(mvTimer); mvTimer = setTimeout(() => mvPreview(panel), 200);
+  });
+  async function mvPick(slotEl) {
+    const panel = slotEl.closest('.move-panel'), gid = panel.dataset.grid, msg = panel.querySelector('.mv-msg');
+    // the falcon and box of the drawing that was clicked, not what the inputs say now
+    const out = panel.querySelector('.mv-preview');
+    const stale = panel.querySelector('.mv-falcon').value !== out.dataset.falcon ||
+                  String(parseInt(panel.querySelector('.mv-box').value, 10)) !== out.dataset.box;
+    if (stale) {  // the inputs changed after this drawing: show the right box first
+      clearTimeout(mvTimer); mvPreview(panel);
+      return;
+    }
+    const f = out.dataset.falcon, b = out.dataset.box, s = slotEl.dataset.pick;
+    const occ = slotEl.dataset.occupant, dest = `${f}-${b} slot ${s}`;
+    let occupant = '';
+    if (occ && slotEl.dataset.occupantStatus !== 'Discarded') {
+      // the slot is taken: the grid there swaps places with this one, goes to the Trash, or the move is cancelled
+      const choices = [{value: 'trash', label: `🗑 Move ${occ} to the Trash`, cls: 'danger'}];
+      if (panel.dataset.inBox) choices.push({value: 'swap', label: '⇄ Switch places', cls: 'primary'});
+      occupant = await askChoice(`${dest} already holds ${occ}. What should happen to ${occ}?` +
+        (panel.dataset.inBox ? ` Switching puts it in ${gid}'s current slot.` : ` (${gid} isn't in a box, so they can't switch places.)`) +
+        ' Grids in the Trash can be restored from there.', choices);
+      if (!occupant) return;
+    } else {
+      const question = !occ ? `Move ${gid} to ${dest}?`
+        : `Move ${gid} to ${dest}? ${occ} there is discarded, so it will be taken out of the box (its history keeps where it was).`;
+      if (!await askConfirm(question, 'Move grid')) return;
+    }
+    const body = new FormData(); body.append('falcon', f); body.append('box', b); body.append('slot', s);
+    if (occupant) body.append('occupant', occupant);
+    const r = await fetch('{{ url_for("inventory.move", grid_id="__ID__") }}'.replace('__ID__', encodeURIComponent(gid)),
+                          {method: 'POST', body, headers: {'X-Requested-With': 'fetch'}});
+    const d = await r.json().catch(() => ({ok: false, message: 'Move failed.'}));
+    if (d.ok) location.reload();  // table, drawings and inspector all reflect the new location
+    else { msg.textContent = d.message; msg.hidden = false; }
+  }
+  insp.addEventListener('keydown', e => {
+    const t = e.target.closest('[data-pick]');
+    if (t && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); mvPick(t); }
+  });
+
+  $('inspector').addEventListener('click', e => {  // click a slot in the grid box drawing
+    const pickEl = e.target.closest('[data-pick]');
+    if (pickEl) { mvPick(pickEl); return; }
+    const s = e.target.closest('[data-inspect]'); if (s) inspect(s.dataset.inspect);
+  });
+
+  // ---- table fills the window height ----
+  const wrap = document.querySelector('.table-wrap');
+  const fit = () => {
+    if (innerWidth <= 760) { wrap.style.maxHeight = ''; return; }
+    const top = wrap.getBoundingClientRect().top + scrollY;
+    wrap.style.maxHeight = Math.max(320, innerHeight - top - 20) + 'px';
+  };
+  addEventListener('resize', fit); fit();
+
+  // ---- restore per-tab state ----
+  try {
+    const f = JSON.parse(load('inv-filters') || 'null');
+    if (f) { [$('f-search').value, $('f-status').value, $('f-user').value, $('f-falcon').value] = f; }
+  } catch (e) {}
+  const ids = new Set(rows.map(r => r.dataset.id));
+  if (!new URLSearchParams(location.search).has('clear')) {
+    try { (JSON.parse(load('inv-selected') || '[]')).filter(i => ids.has(i)).forEach(i => selected.add(i)); } catch (e) {}
+  } else { history.replaceState(null, '', location.pathname); }
+  rows.forEach(r => r.querySelector('.row-cb').checked = selected.has(r.dataset.id));
+  applyFilters(); renderSel();
+  if (waiting) {
+    // Show the rest once the page is on screen and its page-switch animation has finished: laying them out takes
+    // ~100 ms, which would make the sliding highlight stutter.
+    const reveal = () => { if (!waiting) return; waiting = false; applyFilters(); };
+    let sliding = false;
+    addEventListener('pagereveal', e => {
+      if (!e.viewTransition) return;
+      sliding = true;
+      e.viewTransition.finished.finally(() => setTimeout(reveal));
+      setTimeout(reveal, 1500);                       // in case the animation never reports back
+    }, {once: true});
+    requestAnimationFrame(() => setTimeout(() => { if (!sliding) reveal(); }));   // no animation: after the first paint
+  }
+  // ?inspect=<id> (links from other pages) wins over the last grid inspected here.
+  const asked = new URLSearchParams(location.search).get('inspect');
+  const last = asked && ids.has(asked) ? asked : load('inv-inspect');
+  if (last && ids.has(last)) {
+    inspect(last, false);
+    const show = () => rows.find(r => r.dataset.id === asked)?.scrollIntoView({block: 'center'});
+    if (asked) waiting ? requestAnimationFrame(() => setTimeout(show, 0)) : show();
+  }
+})();
+</script>
+{% endblock %}

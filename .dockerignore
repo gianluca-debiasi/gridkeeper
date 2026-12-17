@@ -1,0 +1,7 @@
+*
+!pyproject.toml
+!requirements.txt
+!README.md
+!gridkeeper/
+gridkeeper/**/__pycache__
+!LICENSE

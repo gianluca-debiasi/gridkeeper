@@ -1,0 +1,35 @@
+{# One grid box for the Storage page's details panel (fragment). Expects falcon, box, slots, stored, rack, inspect_url #}
+{% from "_gridbox.html" import gridbox with context %}
+<div class="box-detail">
+  <h3 class="box-detail-title"><span class="box-chip" style="background: {{ box_color(falcon) }}">{{ falcon }}</span> Box {{ falcon }}-{{ box }}</h3>
+  <p class="caption box-detail-where">
+    {% if stored %}In puck <b>{{ stored[0] }}</b>, position <b>{{ stored[1] }}</b>{% if rack %} · {{ rack[0] }}, level {{ rack[1] }}{% else %} · not in a rack{% endif %}
+    {% else %}Loose in falcon tube <b>{{ falcon }}</b>{% endif %}
+  </p>
+  {{ gridbox(falcon, box, slots, nav=inspect_url) }}
+  {% if stored and not slots %}
+  <form method="post" action="{{ url_for('inventory.empty_boxes') }}" class="eb-one">
+    <input type="hidden" name="box" value="{{ falcon }}/{{ box }}">
+    <p class="caption">This box is empty{% if kept %} and kept in its position{% endif %}.</p>
+    {% if can_change %}
+    {% if not kept %}<button class="btn small" name="action" value="keep">Keep Empty</button>{% endif %}
+    <button class="btn small danger" name="action" value="bin" data-confirm-btn="Bin box {{ falcon }}-{{ box }}? Puck {{ stored[0] }} position {{ stored[1] }} is free again." data-confirm-ok="Bin Box">🗑️ Bin Box</button>
+    {% endif %}
+  </form>
+  {% endif %}
+  <table class="simple box-detail-grids">
+    <thead><tr><th>Slot</th><th>Grid</th><th>Sample</th><th>Status</th></tr></thead>
+    <tbody>{% for s in [1, 2, 3, 4] %}{% set gr = slots.get(s) %}
+      <tr {% if not gr %}class="free"{% endif %}>
+        <td>{{ s }}</td>
+        {% if gr and gr.foreign %}
+        <td>{% if gr.id %}<code>{{ gr.id }}</code>{% else %}<span class="caption">occupied</span>{% endif %}</td>
+        <td colspan="2" class="caption">🔒 Another lab's grid{% if gr.lab %} ({{ gr.lab }}){% endif %}</td>
+        {% elif gr %}
+        <td><a href="{{ inspect_url }}{{ gr.id|urlencode }}">{{ gr.id }}</a>{% if gr.moved %} <span class="caption" title="Its ID names {{ gr.home }}">↪</span>{% endif %}</td>
+        <td>{{ gr.sample }}</td>
+        <td><span class="status-dot" style="background: {{ STATUS_COLORS.get(gr.status, '#7f8c8d') }}"></span>{{ gr.status }}</td>
+        {% else %}<td colspan="3" class="caption">free</td>{% endif %}
+      </tr>{% endfor %}</tbody>
+  </table>
+</div>

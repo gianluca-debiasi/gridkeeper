@@ -1,0 +1,7 @@
+{# Destination box in the inspector's Move panel (fragment). Expects falcon, box, slots, moving, current #}
+{% from "_gridbox.html" import gridbox with context %}
+{{ gridbox(falcon, box, slots, current, pick=true) }}
+<p class="caption move-hint">
+  {% if slots|length == 4 and not current %}This box is full: clicking a grid swaps it with <b>{{ moving }}</b>.
+  {% else %}Click an empty slot to move <b>{{ moving }}</b> there, or a filled one to swap the two grids.{% endif %}
+</p>

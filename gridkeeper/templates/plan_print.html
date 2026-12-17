@@ -1,0 +1,106 @@
+<!doctype html>
+{# The bench sheet: a page of its own, always black on white, for A4 or Letter landscape. The page's title is what
+   browsers suggest as the PDF's file name. #}
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ plan.title or 'Vitrification Plan' }}{% if plan.date %} {{ plan.date }}{% endif %}</title>
+<style>
+  @page { size: landscape; margin: 11mm; }
+  * { box-sizing: border-box; }
+  html { color-scheme: light; background: #e6e8ec; }
+  body { margin: 0; color: #000; font: 10pt/1.35 system-ui, "Segoe UI", Arial, sans-serif; }
+  .bar { position: sticky; top: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; padding: 10px 20px; background: #fff;
+    border-bottom: 1px solid #c9ccd3; }
+  .bar button { padding: 8px 18px; border: 0; border-radius: 8px; background: {{ site.accent }}; color: {{ site.accent_fg }};
+    font: 600 11pt system-ui, sans-serif; cursor: pointer; }
+  .bar input[type=number] { width: 4em; font: inherit; }
+  .bar span { color: #555; }
+  .sheet { width: 275mm; max-width: calc(100% - 24px); margin: 14px auto; padding: 9mm; background: #fff; box-shadow: 0 2px 14px rgba(0, 0, 0, .2); }
+  header { display: flex; align-items: center; gap: 12px; padding-bottom: 2.5mm; border-bottom: 1px solid #000; }
+  header img { max-height: 11mm; max-width: 40mm; }
+  header b { font-size: 12pt; }
+  h1 { flex: 1; margin: 0; font-size: 15pt; font-weight: 600; text-align: right; }
+  .facts { display: flex; flex-wrap: wrap; gap: 1mm 10mm; margin: 2.5mm 0; }
+  .facts div { min-width: 30mm; }
+  .facts .wide { flex: 1 1 100%; white-space: pre-line; }
+  table { width: 100%; border-collapse: collapse; }
+  thead { display: table-header-group; }
+  tr { break-inside: avoid; }
+  th, td { padding: 1.2mm 1.6mm; border: 1px solid #000; text-align: left; vertical-align: middle; overflow-wrap: anywhere; }
+  th { font-size: 8.5pt; line-height: 1.15; vertical-align: bottom; overflow-wrap: normal; }
+  td { height: 8.2mm; }
+  .num { width: 1%; text-align: center; }
+  td.num { white-space: nowrap; }
+  td.ditto { text-align: center; color: #333; }
+  .c-freezing_notes { width: 24%; }
+  .c-grid { width: 17%; }
+  .c-buffer { width: 18%; }
+  td.tick i { display: block; width: 4mm; height: 4mm; margin: auto; border: 1px solid #000; }
+  @media print {
+    html { background: none; }
+    .bar { display: none; }
+    .sheet { width: auto; max-width: none; margin: 0; padding: 0; box-shadow: none; }
+  }
+</style>
+</head>
+<body>
+<div class="bar">
+  <button type="button" onclick="print()">🖨 Print / Save as PDF</button>
+  <label><input type="checkbox" id="ditto" checked> Ditto marks for repeated values</label>
+  <label>Empty rows to write in <input type="number" id="spare" min="0" max="24" value="2"></label>
+  <span>For a PDF, choose “Save as PDF” as the printer.</span>
+</div>
+<main class="sheet">
+  <header>{% if site.logo_v %}<img src="{{ url_for('site_logo', v=site.logo_v) }}" alt="">{% endif %}<b>{{ site.name }}</b>
+    <h1>{{ plan.title or 'Vitrification Plan' }}</h1></header>
+  <div class="facts">
+    <div><b>Date:</b> {{ plan.date }}</div>
+    <div><b>Name:</b> {{ me }}</div>
+    <div><b>Project:</b> {{ plan.project }}</div>
+    <div><b>Puck/Falcon:</b> {{ plan.puck }}</div>
+    <div><b>Position:</b> {{ plan.puck_pos }}</div>
+    <div><b>Method:</b> {{ VITRIFICATION[plan.method].label }}{% if plan.mode == 'tomo' %} · Cryo-ET{% endif %}</div>
+    {% for label, value in once %}<div class="wide"><b>{{ label }} (all grids):</b> {{ value }}</div>{% endfor %}
+    <div class="wide"><b>Notes:</b> {{ plan.notes }}</div>
+  </div>
+  <table>
+    <thead>
+      <tr><th class="num">Grid box</th><th class="num">Slot</th><th class="num">Frozen</th>
+        {% for c in cols %}<th class="c-{{ c.key }} {{ 'num' if c.kind == 'num' }}">{{ c.short }}{% if units.get(c.key) %} ({{ units[c.key] }}){% endif %}</th>{% endfor %}</tr>
+    </thead>
+    <tbody>
+      {% for r in rows %}{% set n = loop.index0 %}
+      <tr><td class="num">{{ initials }}-{{ r.box }}</td><td class="num">{{ r.slot }}</td><td class="tick"><i></i></td>
+        {% for c in cols %}<td class="{{ 'num' if c.kind == 'num' }}" data-v="{{ c.vals[n] }}">{{ c.vals[n] }}</td>{% endfor %}</tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</main>
+<script>
+(() => {
+  const body = document.querySelector('tbody'), n = body.rows.length;
+  const ditto = document.getElementById('ditto'), spare = document.getElementById('spare');
+  const draw = () => {
+    while (body.rows.length > n) body.deleteRow(-1);
+    for (let i = 0; i < n; i++) [...body.rows[i].cells].forEach((td, x) => {
+      if (!('v' in td.dataset)) return;
+      // written out again in each box's first row, so nobody has to look far for what a mark stands for
+      const up = i && body.rows[i - 1].cells, same = ditto.checked && up && td.dataset.v && td.dataset.v === up[x].dataset.v
+        && up[0].textContent === body.rows[i].cells[0].textContent;
+      td.textContent = same ? '〃' : td.dataset.v;
+      td.classList.toggle('ditto', !!same);
+    });
+    const cells = document.querySelector('thead tr').cells.length;
+    for (let i = 0; i < Math.min(24, Math.max(0, +spare.value || 0)); i++) {
+      const tr = body.insertRow();
+      for (let k = 0; k < cells; k++) tr.insertCell();
+    }
+  };
+  ditto.onchange = spare.oninput = draw;
+  draw();
+})();
+</script>
+</body>
+</html>

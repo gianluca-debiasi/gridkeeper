@@ -1,0 +1,56 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gridkeeper"
+description = "Web app for tracking cryo-EM grids through plunge freezing, screening, data acquisition and storage"
+readme = "README.md"
+license = "AGPL-3.0-or-later"
+license-files = ["LICENSE"]
+authors = [{ name = "Gianluca Debiasi-Anders" }]
+requires-python = ">=3.11"
+dynamic = ["version"]
+keywords = ["cryo-EM", "electron microscopy", "LIMS", "sample tracking", "structural biology"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Framework :: Flask",
+    "Intended Audience :: Science/Research",
+    "Topic :: Scientific/Engineering :: Bio-Informatics",
+    "Operating System :: OS Independent",
+]
+dependencies = [
+    "Flask>=3.0,<4",
+    "waitress>=3.0",
+    "openpyxl>=3.1",
+    "reportlab>=4.0",       # collection request PDFs
+    "pillow>=10.3",
+    "numpy>=1.26",
+    "mrcfile>=1.5",
+    "tifffile>=2024.8",     # TIFF movies and EER files
+    "imagecodecs>=2024.6",  # EER decoding for tifffile
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.urls]
+Homepage = "https://github.com/gianluca-debiasi/gridkeeper"
+Issues = "https://github.com/gianluca-debiasi/gridkeeper/issues"
+
+[project.scripts]
+gridkeeper = "gridkeeper.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["gridkeeper*"]
+
+[tool.setuptools.package-data]
+gridkeeper = ["templates/*.html", "static/*"]
+
+[tool.setuptools.dynamic]
+version = { attr = "gridkeeper.__version__" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q -p no:cacheprovider"
+filterwarnings = ["ignore::DeprecationWarning"]

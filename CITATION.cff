@@ -1,0 +1,17 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: "GridKeeper"
+abstract: "A web app for tracking cryo-EM grids through plunge freezing, screening, data acquisition and storage."
+type: software
+authors:
+  - given-names: Gianluca
+    family-names: Debiasi-Anders
+version: 1.0.0
+date-released: 2026-12-14
+license: AGPL-3.0-or-later
+repository-code: "https://github.com/gianluca-debiasi/gridkeeper"
+keywords:
+  - cryo-EM
+  - electron microscopy
+  - sample tracking
+  - structural biology

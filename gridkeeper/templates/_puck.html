@@ -1,0 +1,87 @@
+{#
+  Grid-box puck seen from above, drawn as its rack's puck system (core.PUCK_TYPES; all hold 12 boxes).
+  SubAngstrom: twelve hex-packed holes, numbered left to right, top to bottom in rows of 2, 3, 4 and 3, in a body
+  scalloped around the outer holes:
+
+           1   2
+         3   4   5
+       6   7   8   9
+        10  11  12
+
+  MiTeGen and Jena Bioscience: a round disc with a ring of 8 (or 9) holes round the edge and 4 (or 3) in the middle,
+  each numbered clockwise.
+  `contents` maps position -> {falcon, box, key, slots}; each stored box is drawn in its hole as a small grid box
+  with its four slots coloured by grid status (in the same corners as the big grid-box drawing) and its label.
+  `current` is a box key ("TK-3") to highlight.
+  With `nav=true` stored boxes are links (data-box) that the Puck Inventory page opens in its box panel.
+#}
+{% macro puck(puck_id, contents, current=None, nav=false, caption=true) %}
+{% set cur_pos = namespace(v=None) %}
+{% for pos, b in contents.items() %}{% if b.key == current %}{% set cur_pos.v = pos %}{% endif %}{% endfor %}
+{% set locked = puck_access(puck_id) %}
+{% set ptype = puck_type(puck_id) %}{% set PT = PUCK_TYPES[ptype] %}
+<figure class="puck pk-{{ ptype }} {{ 'has-current' if cur_pos.v }} {{ 'locked' if locked }}" {% if locked %}data-locked="{{ locked }}" title="🔒 {{ locked }}"{% endif %} id="{{ 'puck-' ~ puck_id if nav }}">
+  <svg viewBox="0 0 300 296" role="img"
+       aria-label="{{ PT.name }} puck {{ puck_id }} seen from above. {{ PT.order }}{% if cur_pos.v %} Box {{ current }} is in position {{ cur_pos.v }}.{% endif %}">
+    {# Body: a lobe around every outer hole gives the scalloped outline of the real puck, and a polygon through
+       the outer holes fills the middle. #}
+    {# round pucks are drawn at 90 % round their centre: a full-size disc would run into the title below it #}
+    {% if ptype != 'subangstrom' %}<g transform="translate({{ DISC_C[0] }} {{ DISC_C[1] }}) scale(.9) translate({{ -DISC_C[0] }} {{ -DISC_C[1] }})">{% endif %}
+    {% if ptype == 'subangstrom' %}
+    {% set outer = [1, 2, 5, 9, 12, 11, 10, 6, 3] %}
+    {% set poly %}{% for pos in outer %}{{ PUCK_XY[pos]|join(',') }} {% endfor %}{% endset %}
+    {% for layer, grow in [('pk-edge', 2), ('pk-body', 0)] %}
+    <g class="{{ layer }}" {% if layer == 'pk-body' %}style="fill: {{ puck_color(puck_id) }}"{% endif %}>
+      <polygon points="{{ poly }}"/>
+      {% for pos in outer %}{% set x, y = PUCK_XY[pos] %}<circle cx="{{ x }}" cy="{{ y }}" r="{{ 41 + grow }}"/>{% endfor %}
+    </g>
+    {% endfor %}
+    <circle cx="150" cy="50" r="2.6" class="pk-screw"/>
+    <circle cx="246" cy="110" r="2.6" class="pk-screw"/>
+    <circle cx="54" cy="110" r="2.6" class="pk-screw"/>
+    {% else %}
+    {# a round disc; the real pucks' small handling holes are cut out of it (even-odd), showing the dark rim below #}
+    {% set cx, cy = DISC_C %}
+    {% set d %}M{{ cx + DISC_R }} {{ cy }}A{{ DISC_R }} {{ DISC_R }} 0 1 0 {{ cx - DISC_R }} {{ cy }}A{{ DISC_R }} {{ DISC_R }} 0 1 0 {{ cx + DISC_R }} {{ cy }}Z{% for nx, ny in PT.notches %} M{{ nx + 8 }} {{ ny }}A8 8 0 1 0 {{ nx - 8 }} {{ ny }}A8 8 0 1 0 {{ nx + 8 }} {{ ny }}Z{% endfor %}{% endset %}
+    <circle cx="{{ cx }}" cy="{{ cy }}" r="{{ DISC_R + 2 }}" class="pk-edge"/>
+    <path d="{{ d }}" fill-rule="evenodd" class="pk-body" style="fill: {{ puck_color(puck_id) }}"/>
+    <circle cx="{{ cx }}" cy="{{ cy }}" r="4" class="pk-screw"/>
+    {% endif %}
+    {% for pos, (x, y) in PT.xy.items() %}
+      {% set b = contents.get(pos) %}
+      {% set is_cur = b and b.key == current %}
+      {% set n_in = b.slots|length if b else 0 %}
+      {% if nav and b %}<a href="{{ url_for('inventory.boxes') }}#puck-{{ puck_id }}" class="pk-link" data-box="{{ b.falcon }}/{{ b.box }}" aria-label="Box {{ b.key }}: show its grids">{% endif %}
+      <g class="pk-pos {{ 'occupied' if b else 'empty' }} {{ 'current' if is_cur }} {{ 'undecided' if b and b.undecided }} {{ 'box-empty' if b and not n_in }}"
+         data-pos="{{ pos }}">
+        <title>Position {{ pos }}: {% if b %}box {{ b.key }} — {% if n_in %}{% for s in [1, 2, 3, 4] if b.slots.get(s) %}{% set e = b.slots[s] %}{% if e.foreign %}{{ e.id or 'a grid' }} (another lab){% else %}{{ e.id }} {{ e.sample }} ({{ e.status }}){% endif %}{{ '; ' if not loop.last }}{% endfor %}{% else %}no grids{% if b.undecided %} (to bin or keep empty){% endif %}{% endif %}{% else %}empty{% endif %}</title>
+        <circle cx="{{ x }}" cy="{{ y }}" r="27" class="pk-hole"/>
+        {# the ring (hover, selection) goes under the box and its position badge, so it never hides the number #}
+        <circle cx="{{ x }}" cy="{{ y }}" r="29.5" class="pk-ring"/>
+        {% if b %}
+          <circle cx="{{ x }}" cy="{{ y }}" r="24.5" class="pk-box" style="fill: {{ box_color(b.falcon) }}"/>
+          {# same corners as the big grid-box drawing: the box owner's slot order #}
+          {% for c in box_layout(b.falcon).slots %}{% set s = loop.index %}{% set dx, dy = {'TL': (-14, -18), 'TR': (3, -18), 'BL': (-14, 8), 'BR': (3, 8)}[c] %}
+            {% set gr = b.slots.get(s) %}
+            <rect x="{{ x + dx }}" y="{{ y + dy }}" width="11" height="10" rx="2" data-falcon="{{ b.falcon }}" data-slot="{{ s }}" data-corner="{{ c }}"
+                  class="pk-slot {{ 'filled' if gr }} {{ 'discarded' if gr and gr.status == 'Discarded' }}"
+                  {% if gr %}style="fill: {{ STATUS_COLORS.get(gr.status, '#7f8c8d') }}"{% endif %}/>
+          {% endfor %}
+          <text x="{{ x }}" y="{{ y + 4 }}" text-anchor="middle" class="pk-label">{{ b.key }}</text>
+          <circle cx="{{ x - 23 }}" cy="{{ y - 23 }}" r="8.5" class="pk-badge"/>
+          <text x="{{ x - 23 }}" y="{{ y - 19.6 }}" text-anchor="middle" class="pk-badge-num">{{ pos }}</text>
+        {% else %}
+          <text x="{{ x }}" y="{{ y + 6.5 }}" text-anchor="middle" class="pk-num">{{ pos }}</text>
+        {% endif %}
+      </g>
+      {% if nav and b %}</a>{% endif %}
+    {% endfor %}
+    {% if ptype != 'subangstrom' %}</g>{% endif %}
+    {% set in_rack = puck_rack(puck_id) %}
+    {% set tag = puck_tag(puck_id) if multi_lab() else '' %}
+    {% set ttl = (in_rack[0] ~ ', ' if in_rack else '') ~ puck_id ~ (' · ' ~ tag if tag) %}
+    <text x="150" y="290" text-anchor="middle" class="pk-title" {% if ttl|length > 20 %}textLength="290" lengthAdjust="spacingAndGlyphs"{% endif %}>{{ ttl }}</text>
+  </svg>
+  {% if caption %}<figcaption>{% if locked %}🔒 {% endif %}Puck <b>{{ puck_id }}</b> · {{ contents|length }}/12 boxes{% if cur_pos.v %} · <b>{{ current }}</b> in position <b>{{ cur_pos.v }}</b>{% endif %}</figcaption>{% endif %}
+</figure>
+{% endmacro %}

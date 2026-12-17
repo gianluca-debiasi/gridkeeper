@@ -1,0 +1,300 @@
+{% extends "base.html" %}
+{% from "_gridbox.html" import gridbox with context %}
+{% from "_mode_pick.html" import mode_pick with context %}
+{% block content %}
+<div class="page-head">
+  <div class="page-head-l">
+    <h2>Vitrification</h2>
+    {{ mode_pick(v, 'grid-form') }}
+  </div>
+  {% with tab = 1 %}{% include "_freeze_tabs.html" %}{% endwith %}
+</div>
+
+{# ---------------------------------------------------------------- fill the form from a preset or grid #}
+<div class="fill-bar">
+  <label>📋 Preset<select id="preset-select"></select></label>
+  <label>⧉ Copy from a grid
+    <input id="copy-from" list="grid-sources" placeholder="Grid ID or sample, e.g. AB-1-1" autocomplete="off">
+    <datalist id="grid-sources">
+      {% for s in sources %}<option value="{{ s.id }}">{{ s.id }} — {{ s.sample }}</option>{% endfor %}
+    </datalist></label>
+  <button type="button" class="btn" id="prev-btn" {{ 'disabled' if not previous }}
+    title="{{ 'Fill in the parameters of your last grid, ' ~ previous if previous else 'You have no grids yet' }}">↺ Previous grid</button>
+  <button type="button" class="btn" id="presets-btn">⚙️ Presets</button>
+</div>
+
+<dialog id="preset-dlg" class="panel-dlg" aria-labelledby="preset-dlg-title">
+  <header><h3 id="preset-dlg-title">⚙️ Presets</h3>
+    <button type="button" class="x" aria-label="Close" onclick="this.closest('dialog').close()">×</button></header>
+  <section>
+    <div class="field-label"><b>Save the current form</b></div>
+    <div class="ps-row">
+      <label>Name<input id="ps-name" placeholder="e.g. Protein A standard"></label>
+      <div><div class="field-label">Save</div>
+        <div class="seg block" role="radiogroup">
+          <label><input type="radio" name="ps-kind" value="recipe" checked><span>Everything</span></label>
+          <label><input type="radio" name="ps-kind" value="protein"><span>Sample only</span></label>
+          <label><input type="radio" name="ps-kind" value="grid"><span>Vitrification only</span></label>
+        </div></div>
+    </div>
+    <div class="btn-row spread">
+      <span class="btn-row">
+        <label class="check"><input type="checkbox" id="ps-shared"> Share with the lab</label>
+        <label class="check" id="ps-over-wrap" hidden><input type="checkbox" id="ps-over"> Overwrite my preset of that name</label>
+      </span>
+      <button type="button" class="btn primary" id="ps-save">💾 Save Preset</button>
+    </div>
+    
+  </section>
+  <section>
+    <div class="field-label"><b>Saved presets</b></div>
+    
+    <div class="table-wrap static"><table class="simple" id="pm-table">
+      <thead><tr><th>Name</th><th>Type</th><th>Owner</th><th>Shared</th><th></th></tr></thead><tbody></tbody>
+    </table></div>
+  </section>
+</dialog>
+
+<form method="post" id="grid-form">
+  {# ---------------------------------------------------------------- where the grid goes #}
+  <section class="vcard">
+    <h3 class="vcard-h">📦 Grid Type &amp; Location</h3>
+    {# one row: what the grid is, where it goes, and the box picture #}
+    <div class="loc-row">
+      <div class="loc-type">{% include "_grid_builder.html" %}</div>
+      <div class="loc-place">
+        <div class="loc-fields">
+          <label>Grid Box No.<input name="box" id="box" type="number" min="1" step="1" value="{{ box }}"></label>
+          <label title="Slot in the grid box, 1 to 4">Slot (1-4)<input name="slot" id="slot" type="number" min="1" max="4" step="1" value="{{ slot }}"></label>
+          <label class="{{ 'invalid' if 'frozen_on' in errors }}" title="The day the grid was vitrified">Freezing Date
+            <input name="frozen_on" type="date" value="{{ frozen_on }}" max="{{ today }}" required></label>
+        </div>
+        {% if 'frozen_on' in errors %}<div class="field-err">⚠️ Enter the date the grid was frozen (not in the future).</div>{% endif %}
+      </div>
+      {{ gridbox(initials, box, occupancy.get(box, {}), slot, live=true) }}
+    </div>
+  </section>
+
+  {% with ro=false %}{% include "_freeze_fields.html" %}{% endwith %}
+  {% if error_msg %}<div class="alert error">{{ error_msg }}</div>{% endif %}
+  {# messages live in the bar (fixed height), so nothing on the page moves when one appears #}
+  <div class="save-bar">
+    <span class="save-id">New grid <b id="tracking">{{ initials }}-{{ box }}-{{ slot }}</b></span>
+    <span class="save-msg">
+      <span class="bar-note warn" id="slot-taken" hidden></span>
+      <span class="bar-note info" id="protein-offer" hidden><span id="po-text"></span>
+        <button type="button" class="btn small" id="po-fill">Fill in</button></span>
+      <span class="bar-note ok" id="applied" hidden><span id="applied-text"></span>
+        <button type="button" class="btn small" id="undo">↶ Undo</button></span>
+    </span>
+    <label class="check" title="After saving, start the next grid with everything filled in as it is now">
+      <input type="checkbox" name="keep" value="1" {{ 'checked' if keep }}> Keep parameters for next grid</label>
+    <button class="btn primary" id="create-btn">💾 Create Grid</button>
+  </div>
+</form>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const form = $('grid-form');
+  const builder = form.querySelector('[data-builder]');
+  let presets = {{ presets|tojson }};
+  const sources = Object.fromEntries({{ sources|tojson }}.map(s => [s.id, s]));   // ID and sample only
+  // a grid's parameters, fetched when it's picked (not all of them up front: there can be thousands)
+  const fieldsOf = async id => {
+    const r = await fetch('{{ url_for("freezing.source", grid_id="__ID__") }}'.replace('__ID__', encodeURIComponent(id)));
+    if (!r.ok) throw new Error(r.status);
+    return (await r.json()).fields;
+  };
+  const fillFrom = async (id, label) => {
+    try { applyFields(await fieldsOf(id), label); } catch (_) { toast('Could not load that grid.', true); }
+  };
+  const KINDS = {recipe: 'Everything', protein: 'Sample', grid: 'Vitrification'};
+
+  // ---------------------------------------------------------------- applying values
+  const snapshot = () => {
+    const snap = {};
+    for (const el of form.elements) if (el.name && !['box', 'slot', 'csrf_token', 'keep'].includes(el.name) &&
+                                      (el.type !== 'radio' || el.checked)) snap[el.name] = el.type === 'checkbox' ? el.checked : el.value;
+    return snap;
+  };
+  const restore = snap => {
+    for (const [k, v] of Object.entries(snap)) {
+      const el = form.elements[k]; if (!el) continue;
+      if (el.type === 'checkbox') el.checked = v; else el.value = v;
+    }
+    builder.refresh(); showMethod(form);
+  };
+  const flashChanged = el => {
+    const box = el.closest('label') || el;
+    box.classList.remove('changed'); void box.offsetWidth; box.classList.add('changed');
+  };
+  let undoSnap = null;
+  function applyFields(fields, label) {
+    undoSnap = snapshot();
+    for (const [k, v] of Object.entries(fields)) {
+      if (k === 'grid') {
+        const before = builder.label();
+        builder.setGrid(v);
+        if (builder.label() !== before) flashChanged(builder);
+        continue;
+      }
+      const el = form.elements[{method: 'vitrification', mode: 'em_mode'}[k] || k]; if (!el) continue;
+      if (el instanceof RadioNodeList) {           // method, SPA / cryo-ET, what is on the grid
+        if (el.value !== v) { el.value = v; flashChanged(el[0].closest('.seg')); showMethod(form); }
+        continue;
+      }
+      if (el.type === 'checkbox') {
+        if (el.checked !== !!v) { el.checked = !!v; flashChanged(el); }
+        continue;
+      }
+      const val = el.type !== 'number' ? (v ?? '') : v === null || v === '' ? '' :
+        ['jet_passes', 'tomo_growth'].includes(k) ? String(parseFloat(v) || 0) : (parseFloat(v) || 0).toFixed(2);
+      if (el.value !== val) { el.value = val; flashChanged(el); }
+    }
+    form.querySelectorAll('.invalid').forEach(e => e.classList.remove('invalid'));
+    form.querySelectorAll('.field-err').forEach(e => e.remove());
+    $('protein-offer').hidden = true;
+    $('applied-text').textContent = label;
+    $('applied').hidden = false;
+    refresh();
+  }
+  $('undo').onclick = () => { if (undoSnap) restore(undoSnap); undoSnap = null; $('applied').hidden = true; refresh(); };
+
+  // ---------------------------------------------------------------- presets
+  function renderPresets() {
+    const sel = $('preset-select');
+    sel.innerHTML = `<option value="">${presets.length ? 'Choose a preset…' : 'No presets yet'}</option>`;
+    for (const kind of Object.keys(KINDS)) {
+      const list = presets.filter(p => p.kind === kind); if (!list.length) continue;
+      const og = document.createElement('optgroup'); og.label = KINDS[kind];
+      for (const p of list) og.append(new Option(p.name + (p.mine ? '' : `  (${p.owner}, lab)`) + (p.mine && p.shared ? '  · shared' : ''), p.id));
+      sel.append(og);
+    }
+    const tb = $('pm-table').tBodies[0]; tb.innerHTML = '';
+    if (!presets.length) tb.innerHTML = '<tr><td colspan="5" class="caption">No presets yet: save the current form above.</td></tr>';
+    for (const p of presets) {
+      const tr = tb.insertRow();
+      tr.innerHTML = `<td></td><td>${KINDS[p.kind]}</td><td>${p.mine ? 'me' : p.owner}</td>
+        <td><input type="checkbox" class="pm-share switch" aria-label="Shared with the lab" ${p.shared ? 'checked' : ''} ${p.can_manage ? '' : 'disabled'}></td>
+        <td class="icon-row nowrap">${p.can_manage ? '<button type="button" class="icon-btn sm pm-rename" title="Rename" aria-label="Rename">✎</button><button type="button" class="icon-btn sm danger pm-del" title="Delete" aria-label="Delete">✕</button>' : ''}</td>`;
+      tr.cells[0].textContent = p.name;
+      tr.dataset.id = p.id;
+    }
+  }
+  const msgInto = (box, ok, text) => toast(text, !ok);  // floating: the dialog doesn't change size
+  async function post(url, data) {
+    const r = await fetch(url, {method: 'POST', body: data});
+    if (r.status === 401) { toast('Your session expired — reload the page.', true); throw new Error('401'); }
+    return r.json();
+  }
+  $('preset-select').addEventListener('change', e => {
+    const p = presets.find(x => String(x.id) === e.target.value); if (!p) return;
+    applyFields(p.fields, `Applied preset “${p.name}”.`);
+    e.target.value = '';
+  });
+  $('ps-save').onclick = async () => {
+    const fd = new FormData(form);
+    fd.append('preset_name', $('ps-name').value.trim());
+    fd.append('kind', document.querySelector('input[name=ps-kind]:checked').value);
+    fd.append('shared', $('ps-shared').checked ? '1' : '0');
+    fd.append('overwrite', $('ps-over').checked ? '1' : '0');
+    const j = await post('{{ url_for("freezing.save_preset") }}', fd);
+    msgInto(null, j.ok, j.msg);
+    $('ps-over-wrap').hidden = !j.conflict && !$('ps-over').checked;
+    if (j.ok) { presets = j.presets; renderPresets(); $('ps-name').value = ''; $('ps-over').checked = false; $('ps-over-wrap').hidden = true; }
+  };
+  $('pm-table').addEventListener('click', async e => {
+    const tr = e.target.closest('tr[data-id]'); if (!tr) return;
+    const url = action => '{{ url_for("freezing.preset_action", pid=0, action="ACT") }}'.replace('/0/', `/${tr.dataset.id}/`).replace('ACT', action);
+    const fd = new FormData();
+    if (e.target.classList.contains('pm-del')) {
+      if (!await askConfirm(`Delete the preset “${tr.cells[0].textContent}”?`, 'Delete')) return;
+      var j = await post(url('delete'), fd);
+    } else if (e.target.classList.contains('pm-rename')) {
+      const name = await askText('New name for this preset:', tr.cells[0].textContent, 'Rename');
+      if (name === null) return;
+      fd.append('name', name); var j = await post(url('rename'), fd);
+    } else return;
+    msgInto(null, j.ok, j.msg);
+    if (j.ok) { presets = j.presets; renderPresets(); }
+  });
+  $('pm-table').addEventListener('change', async e => {
+    if (!e.target.classList.contains('pm-share')) return;
+    const tr = e.target.closest('tr'), fd = new FormData();
+    fd.append('shared', e.target.checked ? '1' : '0');
+    const j = await post('{{ url_for("freezing.preset_action", pid=0, action="share") }}'.replace('/0/', `/${tr.dataset.id}/`), fd);
+    msgInto(null, j.ok, j.msg);
+    if (j.ok) { presets = j.presets; renderPresets(); }
+  });
+  renderPresets();
+  $('presets-btn').onclick = () => { $('preset-dlg').showModal(); $('ps-name').focus(); };
+  $('preset-dlg').addEventListener('click', e => { if (e.target === e.currentTarget) e.currentTarget.close(); });
+
+  // ---------------------------------------------------------------- previous grid
+  const previous = {{ previous|tojson }};
+  $('prev-btn').onclick = () => {
+    const s = sources[previous]; if (!s) return;
+    fillFrom(s.id, `Filled in from your previous grid, ${s.id}.`);
+  };
+
+  // ---------------------------------------------------------------- a protein used before
+  // Typing (or picking) the name of a protein you've frozen before offers that protein's last grid.
+  const proteinLast = {{ protein_last|tojson }};
+  let offered = null;
+  const sampleIn = form.elements.sample;
+  const offer = () => {
+    const id = proteinLast[sampleIn.value.trim().replace(/\s+/g, ' ').toLowerCase()];
+    offered = id && sources[id] ? id : null;
+    $('protein-offer').hidden = !offered;
+    if (offered) $('po-text').textContent = `Fill in the rest from your last ${sources[offered].sample} grid, ${offered}?`;
+  };
+  sampleIn.addEventListener('change', offer);
+  sampleIn.addEventListener('input', () => { if (!$('protein-offer').hidden) offer(); });
+  $('po-fill').onclick = () => {
+    const s = sources[offered]; if (!s) return;
+    $('protein-offer').hidden = true;
+    fillFrom(s.id, `Filled in from ${s.id}.`);
+  };
+
+  // ---------------------------------------------------------------- copy from grid
+  $('copy-from').addEventListener('change', e => {
+    const s = sources[e.target.value.trim().toUpperCase()] || sources[e.target.value.trim()];
+    if (!s) { if (e.target.value) toast('No grid with that ID.', true); return; }
+    fillFrom(s.id, `Copied from ${s.id}.`);
+    e.target.value = '';
+  });
+
+  // ---------------------------------------------------------------- allocation, grid box
+  const ini = {{ initials|tojson }}, boxIn = $('box'), slotIn = $('slot');
+  const occ = {{ occupancy|tojson }}, colors = {{ STATUS_COLORS|tojson }};
+  const taken = new Set({{ taken|tojson }}), takenWhy = {{ taken_why|tojson }};
+  function refresh() {
+    const b = +boxIn.value || 1, s = +slotIn.value || 1, slots = occ[b] || {};
+    document.querySelectorAll('#gridbox-live .gb-slot').forEach(el => {
+      const n = +el.dataset.slot, o = slots[n];
+      el.classList.toggle('occupied', !!o); el.classList.toggle('empty', !o);
+      el.classList.toggle('current', n === s);
+      el.classList.toggle('discarded', !!o && o.status === 'Discarded');
+      el.querySelector('.gb-fill').style.fill = o ? (colors[o.status] || '#7f8c8d') : '';
+      el.querySelector('title').textContent = o ? `Slot ${n}: ${o.id} — ${o.sample} (${o.status})` : `Slot ${n}: empty`;
+    });
+    document.querySelector('#gridbox-live .gb-box').textContent = b;
+    document.querySelector('#gridbox-live .gb-title-b').textContent = b;
+    document.querySelector('#gridbox-live .gb-cur').textContent = s;
+    $('tracking').textContent = `${ini}-${b}-${s}`;
+    const warn = $('slot-taken'), t = slots[s];
+    const key = `${b}-${s}`, idTaken = taken.has(key);
+    warn.hidden = !t && !idTaken;
+    if (t && t.status === 'Discarded' && !idTaken)  // allowed: the discarded grid is taken out of the box
+      warn.textContent = `ℹ️ Slot ${s} holds discarded ${t.id}; it will be taken out of the box.`;
+    else if (t) warn.textContent = `⚠️ Slot ${s} of box ${b} is already used by ${t.id} (${t.sample}).`;
+    else if (idTaken) warn.textContent = '⚠️ ' + (takenWhy[key] || `${ini}-${key} is already used.`);
+  }
+  [boxIn, slotIn].forEach(el => el.addEventListener('input', refresh));
+  refresh();
+})();
+</script>
+{% endblock %}

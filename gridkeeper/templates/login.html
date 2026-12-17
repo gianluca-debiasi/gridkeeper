@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ site.name }}</title>
+<link rel="icon" href="{{ url_for('site_logo', v=site.logo_v) if site.logo_v else "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🔬</text></svg>" }}">
+<link rel="stylesheet" href="{{ static_v('style.css') }}">
+<style>:root { --primary: {{ site.accent }}; --primary-fg: {{ site.accent_fg }}; }</style>
+</head>
+<body class="login-body">
+<main class="login">
+  <div class="login-brand">{% if site.logo_v %}<img src="{{ url_for('site_logo', v=site.logo_v) }}" alt="" class="login-logo">{% else %}🔬{% endif %}
+    <h1>{{ site.name }}</h1>{% if site.tagline %}<p class="login-tag">{{ site.tagline }}</p>{% endif %}</div>
+  {% for cat, m in get_flashed_messages(with_categories=true) %}<div class="alert {{ cat }}">{{ m }}</div>{% endfor %}
+  <form method="post" action="{{ url_for('login') }}" class="card">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label>Email<input name="email" type="email" autocomplete="username" required autofocus value="{{ request.form.email or '' }}"></label>
+    <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
+    <button class="btn primary block">Log In</button>
+  </form>
+  {% if site.login_note %}<p class="login-note">{{ site.login_note }}</p>{% endif %}
+  <footer class="credit">
+    <span>GridKeeper {{ about.version }}</span>
+    <span><a href="{{ about.source }}" target="_blank" rel="noopener">GitHub</a> · <a href="{{ about.source }}/blob/main/LICENSE" target="_blank" rel="noopener">AGPL-3.0</a></span>
+  </footer>
+</main>
+</body>
+</html>

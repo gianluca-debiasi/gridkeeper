@@ -1,0 +1,644 @@
+{% extends "base.html" %}
+{% import "_history.html" as hist %}
+{% from "_gridbox.html" import gridbox with context %}
+{% from "_help.html" import help %}
+{% macro size(b) %}{% if b >= 1073741824 %}{{ '%.1f'|format(b / 1073741824) }} GB{% elif b >= 1048576 %}{{ '%.1f'|format(b / 1048576) }} MB{% else %}{{ (b / 1024)|round|int }} KB{% endif %}{% endmacro %}
+{% block content %}
+<div class="page-head">
+  <h2>🛠️ Admin</h2>
+  <nav class="admin-tabs" role="tablist" aria-label="Admin sections">
+    <span class="tab-knob" aria-hidden="true"></span>
+    <button type="button" role="tab" data-tab="overview">📊 Overview</button>
+    <button type="button" role="tab" data-tab="members">👥 Members <span class="tab-n">{{ users|length }}</span></button>
+    <button type="button" role="tab" data-tab="labs">🧪 Labs <span class="tab-n">{{ lab_list|length }}</span></button>
+    <button type="button" role="tab" data-tab="storage">🗄️ Storage</button>
+    <button type="button" role="tab" data-tab="grids">🧱 Grids &amp; IDs</button>
+    <button type="button" role="tab" data-tab="site">🎨 Appearance</button>
+    <button type="button" role="tab" data-tab="activity">🕘 Activity</button>
+  </nav>
+</div>
+
+{# ------------------------------------------------------------------------------------------------ Overview #}
+<section class="admin-pane" data-pane="overview" role="tabpanel">
+  {% set o = overview %}
+  <div class="tiles">
+    <div class="tile"><span class="tile-ic" aria-hidden="true">👥</span><div class="tile-num">{{ o.members }}</div>
+      <div class="tile-lbl">Members · {{ o.admins }} admin{{ 's' if o.admins != 1 }} · {{ o.active_week }} active this week</div></div>
+    <div class="tile"><span class="tile-ic" aria-hidden="true">❄️</span><div class="tile-num">{{ o.grids }}</div>
+      <div class="tile-lbl">Grids · {{ o.trash }} in Trash</div></div>
+    <div class="tile"><span class="tile-ic" aria-hidden="true">📊</span><div class="tile-num">{{ o.datasets }}</div>
+      <div class="tile-lbl">Datasets · next ID {{ effective_next }}</div></div>
+    <div class="tile"><span class="tile-ic" aria-hidden="true">🧊</span><div class="tile-num">{{ o.positions_used }}<small>/{{ o.positions }}</small></div>
+      <div class="tile-lbl">Puck positions used · {{ o.pucks }} puck{{ 's' if o.pucks != 1 }}</div></div>
+  </div>
+  <div class="admin-grid">
+    <section class="vcard">
+      <h3 class="vcard-h">🧭 Grids by Status</h3>
+      <div class="status-bars">
+        {% for st, n in o.by_status %}
+        <div class="sb-row" title="{{ n }} grid{{ 's' if n != 1 }}: {{ st }}">
+          <span class="sb-lbl"><i style="background: {{ STATUS_COLORS.get(st, '#7f8c8d') }}"></i>{{ st }}</span>
+          <span class="rate-track"><span class="rate-bar" style="width: {{ ((n / o.grids * 100) if o.grids else 0)|round(1) }}%; background: {{ STATUS_COLORS.get(st, '#7f8c8d') }}"></span></span>
+          <b>{{ n }}</b>
+        </div>
+        {% endfor %}
+      </div>
+    </section>
+    <section class="vcard">
+      <h3 class="vcard-h">🔔 Needs Attention</h3>
+      {% if not (o.disposal or o.unboxed or o.idle_members) %}
+        <p class="caption">Nothing to do. 🎉</p>
+      {% endif %}
+      {% if o.disposal %}<div class="todo"><b>{{ o.disposal|length }}</b> grid{{ 's' if o.disposal|length != 1 }} marked for disposal
+        <div class="todo-ids">{% for gid in o.disposal[:12] %}<a class="chip" href="{{ url_for('inventory.index', inspect=gid) }}">{{ gid }}</a>{% endfor %}{% if o.disposal|length > 12 %} …{% endif %}</div></div>{% endif %}
+      {% if o.unboxed %}<div class="todo"><b>{{ o.unboxed|length }}</b> grid{{ 's' if o.unboxed|length != 1 }} not in a box
+        <div class="todo-ids">{% for gid in o.unboxed[:12] %}<a class="chip" href="{{ url_for('inventory.index', inspect=gid) }}">{{ gid }}</a>{% endfor %}{% if o.unboxed|length > 12 %} …{% endif %}</div></div>{% endif %}
+      {% if o.idle_members %}<div class="todo"><b>{{ o.idle_members|length }}</b> account{{ 's' if o.idle_members|length != 1 }} never used
+        <div class="todo-ids">{% for e in o.idle_members[:8] %}<span class="chip">{{ e }}</span>{% endfor %}</div></div>{% endif %}
+      {% if o.trash %}<div class="todo"><b>{{ o.trash }}</b> grid{{ 's' if o.trash != 1 }} in the Trash
+        <div class="todo-ids"><a class="chip" href="{{ url_for('inventory.trash') }}">Open the Trash →</a></div></div>{% endif %}
+    </section>
+    <section class="vcard">
+      <div class="sec-head vcard-h"><h3>🛟 Backup &amp; Health</h3>
+        {% call help('backup-help', '🛟 Backup & Health') %}
+          <p><b>Backup</b> downloads a consistent copy of the database (every grid, session, member and setting) to your computer.
+            It doesn't include the images; on the server, <code>gridkeeper backup</code> copies the database and the images together.</p>
+          <p><b>Check</b> runs SQLite's integrity check and looks for images the database refers to that are missing on disk.
+            It changes nothing.</p>
+        {% endcall %}</div>
+      <dl class="disk">
+        <dt>Database</dt><dd>{{ size(o.db_bytes) }}</dd>
+        <dt>Images</dt><dd>{{ size(o.img_bytes) }}</dd>
+      </dl>
+      <div class="btn-row">
+        <a class="btn grow" href="{{ url_for('admin.backup') }}" title="Download a copy of the database">⬇️ Backup</a>
+        <button type="button" class="btn grow" id="health-btn">🩺 Check</button>
+      </div>
+    </section>
+  </div>
+</section>
+
+{# ------------------------------------------------------------------------------------------------ Members #}
+<section class="admin-pane" data-pane="members" role="tabpanel" hidden>
+  <div class="vcard">
+    <div class="sec-head"><h3>👥 Lab Members</h3>
+      {% call help('members-help', '👥 Lab Members') %}<p>Click a member to edit their profile, change their role or reset their password,
+        or to delete the account (their grids can be handed to someone else first).</p>
+        <p>The colour is their grid-box colour. Last active is the last time they changed anything.</p>{% endcall %}
+      <span class="grow"></span>
+      <input type="search" id="member-q" placeholder="Find a member…" aria-label="Find a member" class="member-q"></div>
+    <table class="simple members">
+      <thead><tr><th>Member</th><th>Initials</th><th>Role</th><th title="Grids they own (excluding Trash)">Grids</th><th>Last Active</th></tr></thead>
+      <tbody>
+        {% for u in users %}
+        <tr data-uid="{{ u.id }}" tabindex="0" title="Edit {{ u.email }}">
+          <td>{% if u.name %}<b>{{ u.name }}</b><br><span class="caption">{{ u.email }}</span>{% else %}{{ u.email }}{% endif %}</td>
+          <td><span class="box-chip" style="background: {{ box_color(u.initials) }}">{{ u.initials }}</span></td>
+          <td><span class="role-tag {{ u.role }}">{{ u.role|capitalize }}</span></td>
+          <td>{{ u.n_grids }}</td>
+          <td class="date">{% if u.last_seen %}{{ u.last_seen|when }}{% else %}<span class="muted-cell">never</span>{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+
+    {% if users %}
+    <form method="post" action="{{ url_for('admin.edit_user') }}" id="edit-user" class="card member-edit" hidden>
+      <div class="member-edit-head">
+        <b>📝 Edit <span id="eu-title"></span></b>
+        <button type="button" class="x" id="eu-close" aria-label="Close">×</button>
+      </div>
+      <input type="hidden" name="user_id" id="eu-id">
+      <div class="cols-2">
+        <label>Full Name <span class="caption">(optional)</span><input name="name" id="eu-name" maxlength="80" autocomplete="off"></label>
+        <label>Email Address<input name="email" id="eu-email"></label>
+        <label>Initials Prefix<input name="initials" id="eu-initials" maxlength="4"></label>
+        <label>Permission Level<select name="role" id="eu-role"><option value="user">User</option><option value="admin">Admin</option></select></label>
+        <label>New Password <span class="caption">(blank = keep)</span><input name="password" type="password" minlength="{{ min_len }}" autocomplete="new-password"></label>
+      </div>
+      <p class="caption">Changing the email keeps all of this person's grids linked to them.</p>
+      <button class="btn primary block">Save Profile Adjustments</button>
+    </form>
+    <form method="post" action="{{ url_for('admin.delete_user') }}" id="delete-user" class="card member-delete" hidden
+          data-confirm-ok="Delete Account">
+      <input type="hidden" name="user_id" id="du-id">
+      <b>🗑️ Delete Account</b>
+      <p class="caption" id="du-none">They own no grids. Their presets are deleted with the account; the history keeps their email.</p>
+      <label id="du-transfer-wrap">Transfer their <span id="du-count"></span> to
+        <select name="transfer_to" id="du-transfer">
+          <option value="">— Choose an Account —</option>
+          {% for u in users %}<option value="{{ u.id }}">{{ u.email }} ({{ u.initials }})</option>{% endfor %}
+        </select></label>
+      <p class="caption" id="du-some">Grid IDs, boxes and history don't change; only the owner does. Their presets are deleted with the account.</p>
+      <button class="btn danger block" id="du-btn">Delete Account</button>
+    </form>
+    {% endif %}
+
+    <details class="expander register" {{ 'open' if not users }}>
+      <summary>➕ Register New Lab Member</summary>
+      <form method="post" action="{{ url_for('admin.register') }}">
+        <div class="cols-2">
+          <label>Full Name <span class="caption">(optional)</span><input name="name" maxlength="80" placeholder="e.g. Ada Example" autocomplete="off"></label>
+          <label>Email Address<input name="email" type="email" placeholder="name@example.org" autocomplete="off"></label>
+          <label>Official Lab Initials Prefix<input name="initials" maxlength="4" placeholder="e.g., AB"></label>
+          <label>Account Password<input name="password" type="password" placeholder="At least {{ min_len }} characters" minlength="{{ min_len }}" autocomplete="new-password"></label>
+          <label>Assign Permission Role<select name="role"><option value="user">User</option><option value="admin">Facility Admin</option></select></label>
+        </div>
+        {% if lab_list|length > 1 %}
+        <fieldset class="lab-picks"><legend>Labs</legend>
+          {% for lab in lab_list %}<label class="check"><input type="checkbox" name="labs" value="{{ lab.id }}"> <i class="lab-dot" style="background: {{ lab.color }}"></i>{{ lab.title }}</label>{% endfor %}
+        </fieldset>
+        {% endif %}
+        <button class="btn block">Register Account</button>
+      </form>
+    </details>
+  </div>
+</section>
+
+{# ------------------------------------------------------------------------------------------------ Labs #}
+<section class="admin-pane" data-pane="labs" role="tabpanel" hidden>
+  <div class="vcard">
+    <div class="sec-head"><h3>🧪 Labs</h3>
+      {% call help('labs-help', '🧪 Labs') %}
+        <p>The groups using this facility. Each grid belongs to the lab it was made for; people only see their own labs' grids.
+          In shared pucks and boxes, another lab's grid shows only its ID, with no sample, status or images.</p>
+        <p>A person can be in several labs (they pick the one they work for in the sidebar). <b>Group admins</b> can edit all
+          of their lab's grids, assign its pucks to members, make other members group admins, and hide the lab from other labs
+          (then even its grid IDs are hidden). Facility admins see everything.</p>
+        <p>With <b>Group admins may register users</b> ticked, a lab's group admins can also create accounts for new people
+          in their lab (never admin accounts). Only facility admins take the group admin role away or remove people.</p>
+        <p>Pucks are given to labs under 🗄️ Storage. A <b>general</b> puck can be used by every lab.</p>
+      {% endcall %}</div>
+    <form method="post" action="{{ url_for('admin.add_lab') }}" class="row-end rack-add">
+      <label class="grow" title="Labs are called after their PI: Smith → Smith Lab">New Lab: PI Surname
+        <span class="lab-name-wrap"><input name="name" maxlength="60" placeholder="e.g. Smith" required><span class="lab-suffix">Lab</span></span></label>
+      <label title="Short code shown on pucks; left empty, it's made from the surname">Code<input name="code" maxlength="8" placeholder="auto" class="code-in"></label>
+      <label>Colour<input type="color" name="color" value="#4b82b8" class="swatch-input"></label>
+      <button class="btn">Add Lab</button>
+    </form>
+  </div>
+  <div class="admin-grid lab-grid">
+    {% for lab in lab_list %}
+    <section class="vcard lab-card" style="--lab: {{ lab.color }}">
+      <form method="post" action="{{ url_for('admin.edit_lab') }}" class="lab-edit">
+        <input type="hidden" name="lab" value="{{ lab.id }}">
+        <div class="lab-head">
+          <input type="color" name="color" value="{{ lab.color }}" class="swatch-input" aria-label="Colour of {{ lab.title }}">
+          <span class="lab-name-wrap"><input name="name" value="{{ lab.name }}" maxlength="60" required aria-label="PI surname of {{ lab.title }}" class="lab-name"><span class="lab-suffix">Lab</span></span>
+          <input name="code" value="{{ lab.code }}" maxlength="8" aria-label="Code of {{ lab.title }}" class="code-in">
+        </div>
+        <p class="caption">{{ lab.n_grids }} grid{{ 's' if lab.n_grids != 1 }} · {{ lab.members|length }} member{{ 's' if lab.members|length != 1 }} ·
+          {{ lab.pucks|length }} puck{{ 's' if lab.pucks|length != 1 }}{% if lab.pucks %}: {{ lab.pucks|join(', ') }}{% endif %}</p>
+        <div class="lab-actions">
+          <label class="check"><input type="checkbox" name="hidden" value="1" {{ 'checked' if lab.hidden }}> Hide from other labs</label>
+          <label class="check" title="They can then add new accounts (never admins) to this lab from 🧪 My Lab">
+            <input type="checkbox" name="may_register" value="1" {{ 'checked' if lab.may_register }}> Group admins may register users</label>
+          <span class="grow"></span>
+          <button class="btn small primary">Save</button>
+          <button class="btn small danger" formaction="{{ url_for('admin.delete_lab') }}" formnovalidate
+                  {{ 'disabled' if lab.n_grids or lab.pucks or lab_list|length == 1 }}
+                  title="{{ 'Only a lab without grids or pucks can be deleted' if lab.n_grids or lab.pucks else 'Delete ' ~ lab.title }}"
+                  data-confirm-btn="Delete {{ lab.title }}? Its members stay; only their membership of it ends." data-confirm-ok="Delete Lab">Delete</button>
+        </div>
+      </form>
+      <table class="simple lab-members">
+        <tbody>{% for m in lab.members %}
+          <tr>
+            <td><span class="box-chip" style="background: {{ box_color(m.initials) }}">{{ m.initials }}</span> {{ m.email }}</td>
+            <td>
+              <form method="post" action="{{ url_for('admin.lab_member') }}" class="inline-form">
+                <input type="hidden" name="lab" value="{{ lab.id }}"><input type="hidden" name="user_id" value="{{ m.id }}">
+                <select name="role" data-autosubmit aria-label="Role of {{ m.email }} in {{ lab.title }}">
+                  <option value="member" {{ 'selected' if m.role == 'member' }}>Member</option>
+                  <option value="group_admin" {{ 'selected' if m.role == 'group_admin' }}>Group Admin</option>
+                </select>
+              </form>
+            </td>
+            <td>
+              <form method="post" action="{{ url_for('admin.lab_member') }}" data-confirm-ok="Remove"
+                    data-confirm="Take {{ m.email }} out of {{ lab.title }}? Their grids stay with the lab.">
+                <input type="hidden" name="lab" value="{{ lab.id }}"><input type="hidden" name="user_id" value="{{ m.id }}">
+                <input type="hidden" name="role" value="">
+                <button class="icon-btn sm danger" aria-label="Take {{ m.email }} out of {{ lab.title }}" title="Take out of {{ lab.title }}">✕</button>
+              </form>
+            </td>
+          </tr>{% else %}<tr><td class="caption" colspan="3" style="text-align: left">No members yet.</td></tr>{% endfor %}</tbody>
+      </table>
+      {% set ids = lab.members|map(attribute='id')|list %}
+      {% set others = users|rejectattr('id', 'in', ids)|list %}
+      {% if others %}
+      <form method="post" action="{{ url_for('admin.lab_member') }}" class="row-end lab-add">
+        <input type="hidden" name="lab" value="{{ lab.id }}">
+        <label class="grow">Add a Member<select name="user_id" required>
+          <option value="">— Choose —</option>
+          {% for u in others %}<option value="{{ u.id }}">{{ u.email }} ({{ u.initials }})</option>{% endfor %}
+        </select></label>
+        <label>Role<select name="role"><option value="member">Member</option><option value="group_admin">Group Admin</option></select></label>
+        <button class="btn">Add</button>
+      </form>
+      {% endif %}
+    </section>
+    {% endfor %}
+  </div>
+</section>
+
+{# ------------------------------------------------------------------------------------------------ Storage #}
+<section class="admin-pane" data-pane="storage" role="tabpanel" hidden>
+  <div class="vcard">
+    <div class="sec-head"><h3>🧪 Manage Falcon Tubes</h3>
+      {% call help('falcon-help', '🧪 Falcon Tubes') %}<p>Renaming a falcon moves the grids stored in it along (grid IDs don't change).
+        Only an empty falcon can be deleted.</p><p>A falcon named after a member's initials is just a list entry: those boxes stay theirs.</p>{% endcall %}</div>
+    <form method="post" action="{{ url_for('admin.add_falcon') }}" class="row-end">
+      <label class="grow">New Falcon Tube Name/Initials<input name="falcon" placeholder="e.g., XY"></label>
+      <button class="btn">Add Falcon</button>
+    </form>
+    <details class="expander">
+      <summary>📋 View Active Falcons List</summary>
+      <table class="simple falcons"><thead><tr><th class="nowrap">Falcon ID</th><th>Created By</th>
+          <th title="Grids stored in its boxes (Trash included)">Grids</th><th>Rename / Delete</th></tr></thead>
+        <tbody>{% for f in falcons %}
+          <tr>
+            <td><span class="box-chip" style="background: {{ box_color(f.falcon_id) }}">{{ f.falcon_id }}</span></td>
+            <td>{{ f.created_by }}</td>
+            <td>{{ f.n_grids }}{% if f.is_user %} <span class="caption" title="Named after a member's initials: these are their boxes, so renaming or deleting this entry leaves the grids where they are">(member)</span>{% endif %}</td>
+            <td>
+              <div class="falcon-actions">
+                <form method="post" action="{{ url_for('admin.rename_falcon') }}" class="falcon-rename">
+                  <input type="hidden" name="falcon" value="{{ f.falcon_id }}">
+                  <input name="new_name" value="{{ f.falcon_id }}" aria-label="New name for {{ f.falcon_id }}" required>
+                  <button class="icon-btn sm" title="Save the new name" aria-label="Rename {{ f.falcon_id }}">✓</button>
+                </form>
+                <form method="post" action="{{ url_for('admin.delete_falcon') }}" data-confirm-ok="Delete Falcon"
+                      data-confirm="Delete the falcon {{ f.falcon_id }} from the list?">
+                  <input type="hidden" name="falcon" value="{{ f.falcon_id }}">
+                  <button class="icon-btn sm danger" {{ 'disabled' if f.n_grids and not f.is_user }} aria-label="Delete {{ f.falcon_id }}"
+                          title="{{ 'Move its grids out first' if f.n_grids and not f.is_user else 'Delete ' ~ f.falcon_id }}">✕</button>
+                </form>
+              </div>
+            </td>
+          </tr>{% endfor %}</tbody></table>
+    </details>
+  </div>
+  <div class="vcard">
+    <div class="sec-head"><h3>🗄️ Racks &amp; Pucks</h3>
+      {% call help('rack-help', '🗄️ Racks & Pucks') %}<p>Pucks are stored in racks, one puck per level (level 1 is the top).</p>
+        <p>A new rack comes full of pucks, like racks are sold: one per level, numbered on from the <b>First Puck ID</b> (or, left empty, the next free IDs: SA for SubAngstrom, MT for MiTeGen, JB for Jena Bioscience). Untick <b>Full of pucks</b> for an empty rack.</p>
+        <p>Each rack holds one puck system: SubAngstrom, MiTeGen or Jena Bioscience. They all take 12 grid boxes; the
+        drawings follow the system's layout and numbering. Changing a rack's system keeps every box at its position number.</p>
+        <p>A new puck takes its rack's colour; each puck's colour, ID and rack can be changed later, for when pucks are moved around.</p>
+        <p>A puck holds 12 grid boxes. Boxes are put into a puck on the Puck Inventory page (drag them from 🧪 Falcon Tubes).
+        Changing a puck's ID keeps the boxes in their positions; only an empty puck can be deleted.</p>{% endcall %}</div>
+    <form method="post" action="{{ url_for('admin.add_rack') }}" class="row-end rack-add">
+      <label class="grow">New Rack <span class="caption">(any name)</span>
+        <input name="rack" placeholder="e.g., Rack A" maxlength="24" required></label>
+      <label>Colour<input type="color" name="color" value="#c9922b" class="swatch-input"></label>
+      <label>Levels<input type="number" name="levels" value="{{ rack_levels }}" min="1" max="{{ rack_max }}" class="num-sm"></label>
+      <label>Pucks<select name="puck_type">{% for k, t in puck_types.items() %}<option value="{{ k }}" data-prefix="{{ t.prefix }}">{{ t.name }}</option>{% endfor %}</select></label>
+      <label title="The rack's pucks are numbered on from this ID, one per level, skipping IDs already in use. Left empty: the next free IDs of the puck system (SA, MT or JB).">First Puck ID
+        <input name="first_puck" placeholder="auto" pattern="[A-Za-z]{2}[0-9]{3}" maxlength="5" class="code-in"></label>
+      <label class="check caption" title="Racks are sold full: one puck in every level. Untick for an empty rack."><input type="checkbox" name="fill" value="1" checked> Full of pucks</label>
+      <button class="btn">Add Rack</button>
+    </form>
+    {% if racks %}
+    <table class="simple falcons racks-table"><thead><tr><th>Rack</th><th title="Pucks in it / levels">Pucks</th>
+        <th>Name · Colour · Levels · Pucks</th></tr></thead>
+      <tbody>{% for r in racks %}
+        <tr>
+          <td><a class="puck-chip" href="{{ url_for('inventory.boxes') }}#rack-{{ r.id|urlencode }}"><i style="background: {{ r.color }}"></i>{{ r.id }}</a></td>
+          <td>{{ r.pucks|length }} / {{ r.levels }}</td>
+          <td>
+            <div class="falcon-actions">
+              <form method="post" action="{{ url_for('admin.edit_rack') }}" class="falcon-rename">
+                <input type="hidden" name="rack" value="{{ r.id }}">
+                <input name="new_name" value="{{ r.id }}" maxlength="24" aria-label="New name for {{ r.id }}" required>
+                <input type="color" name="color" value="{{ r.color }}" class="swatch-input" aria-label="Colour of {{ r.id }}">
+                <input type="number" name="levels" value="{{ r.levels }}" min="{{ [1, r.pucks.keys()|max if r.pucks else 1]|max }}"
+                       max="{{ rack_max }}" class="num-sm" aria-label="Levels of {{ r.id }}">
+                <select name="puck_type" aria-label="Puck system of {{ r.id }}">{% for k, t in puck_types.items() %}
+                  <option value="{{ k }}" {{ 'selected' if k == r.type }}>{{ t.name }}</option>{% endfor %}</select>
+                {% if r.pucks %}<label class="check caption" title="Give every puck in this rack the rack's colour">
+                  <input type="checkbox" name="recolor"> <span class="nowrap">Recolour pucks</span></label>{% endif %}
+                <button class="icon-btn sm" title="Save" aria-label="Save rack {{ r.id }}">✓</button>
+              </form>
+              {% set n_pk = r.pucks|length %}
+              <form method="post" action="{{ url_for('admin.delete_rack') }}" data-confirm-ok="Delete Rack"
+                    {% if not r.n_boxes %}data-confirm="Delete the rack {{ r.id }}{% if n_pk %} and its {{ n_pk }} empty puck{{ 's' if n_pk != 1 }}{% endif %}? This can't be undone."{% endif %}>
+                <input type="hidden" name="rack" value="{{ r.id }}">
+                <button class="icon-btn sm danger {{ 'soft' if r.n_boxes }}" aria-label="Delete rack {{ r.id }}"
+                        title="{{ 'Can\'t be deleted: ' ~ r.why if r.n_boxes else 'Delete ' ~ r.id ~ (' and its empty pucks' if n_pk else '') }}">✕</button>
+              </form>
+            </div>
+          </td>
+        </tr>{% endfor %}</tbody></table>
+    {% else %}<p class="caption">No racks yet.</p>{% endif %}
+
+    <form method="post" action="{{ url_for('admin.add_puck') }}" class="row-end rack-add">
+      <label class="grow" title="Two letters, three digits">New Puck ID
+        <input name="puck" placeholder="Two letters, three digits, e.g. SA006" pattern="[A-Za-z]{2}[0-9]{3}" maxlength="5" required></label>
+      <label>Rack<select name="rack">
+        <option value="">No rack</option>
+        {% for r in racks %}<option {{ 'disabled' if r.pucks|length >= r.levels }}>{{ r.id }}</option>{% endfor %}
+      </select></label>
+      <label>Level<input type="number" name="level" min="1" max="{{ rack_max }}" placeholder="top free" class="num-sm"></label>
+      <label title="Used when the puck is in no rack, or when 'own colour' is ticked">Colour
+        <input type="color" name="color" value="#9aa1ab" class="swatch-input"></label>
+      <label class="check caption"><input type="checkbox" name="own_color"> own colour, not the rack's</label>
+      <button class="btn">Add Puck</button>
+    </form>
+    <details class="expander" {{ 'open' if pucks and pucks|length <= 6 }}>
+      <summary>📋 View Pucks List ({{ pucks|length }})</summary>
+      {% if pucks %}
+      <table class="simple falcons"><thead><tr><th>Puck</th><th title="Grid boxes stored in it">Boxes</th>
+          <th>ID · Colour · Rack · Level · Lab</th></tr></thead>
+        <tbody>{% for pk in pucks %}
+          <tr>
+            <td><a class="puck-chip" href="{{ url_for('inventory.boxes') }}#puck-{{ pk.puck_id }}"><i style="background: {{ pk.color }}"></i>{{ pk.puck_id }}</a></td>
+            <td>{{ pk.n_boxes }} / 12</td>
+            <td>
+              <div class="falcon-actions">
+                <form method="post" action="{{ url_for('admin.edit_puck') }}" class="falcon-rename">
+                  <input type="hidden" name="puck" value="{{ pk.puck_id }}">
+                  <input name="new_name" value="{{ pk.puck_id }}" pattern="[A-Za-z]{2}[0-9]{3}" maxlength="5"
+                         aria-label="New ID for {{ pk.puck_id }}" required>
+                  <input type="color" name="color" value="{{ pk.color }}" class="swatch-input" aria-label="Colour of {{ pk.puck_id }}">
+                  <select name="rack" aria-label="Rack of {{ pk.puck_id }}">
+                    <option value="">No rack</option>
+                    {% for r in racks %}<option {{ 'selected' if r.id == pk.rack_id }}>{{ r.id }}</option>{% endfor %}
+                  </select>
+                  <input type="number" name="level" value="{{ pk.rack_level or '' }}" min="1" max="{{ rack_max }}"
+                         placeholder="top free" class="num-sm" aria-label="Level of {{ pk.puck_id }}">
+                  <select name="lab" aria-label="Lab of {{ pk.puck_id }}" {{ 'disabled' if pk.n_boxes }}
+                          title="{{ 'Empty the puck before giving it to another lab' if pk.n_boxes else 'General pucks can be used by every lab' }}">
+                    <option value="">General</option>
+                    {% for lab in lab_list %}<option value="{{ lab.id }}" {{ 'selected' if lab.id == pk.lab_id }}>{{ lab.code }}</option>{% endfor %}
+                  </select>
+                  <button class="icon-btn sm" title="Save" aria-label="Save puck {{ pk.puck_id }}">✓</button>
+                </form>
+                <form method="post" action="{{ url_for('admin.delete_puck') }}" data-confirm-ok="Delete Puck"
+                      data-confirm="Delete the puck {{ pk.puck_id }} from the list?">
+                  <input type="hidden" name="puck" value="{{ pk.puck_id }}">
+                  <button class="icon-btn sm danger" {{ 'disabled' if pk.n_boxes }} aria-label="Delete {{ pk.puck_id }}"
+                          title="{{ 'Move its boxes out first' if pk.n_boxes else 'Delete ' ~ pk.puck_id }}">✕</button>
+                </form>
+              </div>
+            </td>
+          </tr>{% endfor %}</tbody></table>
+      {% else %}<p class="caption">No pucks yet.</p>{% endif %}
+    </details>
+  </div>
+</section>
+
+{# ------------------------------------------------------------------------------------------------ Grids & IDs #}
+<section class="admin-pane" data-pane="grids" role="tabpanel" hidden>
+  <div class="vcard">
+    <div class="sec-head"><h3>🧱 Grid Type Catalog</h3>
+      {% call help('catalog-help', '🧱 Grid Type Catalog') %}<p>The options in the grid type builder, one per line.</p>
+        <p>A film can be limited to certain metals with "<code>Name | Au</code>". Films containing " + " (e.g. "Quantifoil + 2 nm C")
+        put that part at the end of the label.</p><p>Changing the list never alters existing grids.</p>{% endcall %}</div>
+    <form method="post" action="{{ url_for('admin.save_catalog') }}" class="catalog-form">
+      <div class="cols-2">
+        <label>Films / Product Lines<textarea name="films" rows="6">{{ catalog_text.films }}</textarea></label>
+        <label>Hole Patterns<textarea name="holes" rows="6">{{ catalog_text.holes }}</textarea></label>
+        <label>Grid Metals<textarea name="metals" rows="4">{{ catalog_text.metals }}</textarea></label>
+        <label>Mesh Numbers<textarea name="meshes" rows="4">{{ catalog_text.meshes }}</textarea></label>
+      </div>
+      <div class="btn-row">
+        <button class="btn primary grow">Save Catalog</button>
+        <button class="btn" name="reset" value="1" formnovalidate data-confirm-btn="Replace the whole grid catalog with the built-in list? Your own films, hole patterns, metals and meshes are lost." data-confirm-ok="Reset Catalog">Reset to Built-in List</button>
+      </div>
+    </form>
+  </div>
+  <div class="admin-grid two">
+    <div class="vcard">
+    <div class="sec-head"><h3 id="box-layout">🧊 Grid Box Layout</h3>
+      {% call help('layout-help', '🧊 Grid Box Layout') %}<p>Where each slot number sits in your grid boxes, seen from above with the notch at the top.</p>
+        <p>Used for everyone's boxes, except for people who chose their own slot order in their ⚙️ Settings. Changing it never moves a grid.</p>{% endcall %}</div>
+    <form method="post" action="{{ url_for('admin.save_box_layout') }}" class="layout-editor" id="layout-form">
+      <div class="layout-box" id="layout-box">{{ gridbox(g.user.initials, 1, {}, site_layout=true) }}</div>
+      <div class="layout-side">
+        <p id="layout-step">Now: {{ site.slot_text }}.</p>
+        <input type="hidden" name="layout" id="layout-value" value="{{ site.slots|join(',') }}">
+        <button type="button" class="btn block" id="layout-start">✏️ Rearrange Slots</button>
+        <button class="btn primary block" id="layout-save" disabled>Save Layout</button>
+        <button class="btn block" name="reset" value="1" title="Slot 1 top right, then counter-clockwise">Restore Default</button>
+      </div>
+    </form>
+    </div>
+    <div class="vcard">
+    <h3>🔢 Dataset ID Counter</h3>
+    <p class="caption">Current highest assigned ID: <b>{{ max_existing }}</b> — next will be <b>{{ effective_next }}</b></p>
+    <form method="post" action="{{ url_for('admin.set_floor') }}">
+      <label title="The next assigned Dataset ID will be at least this value. Has no effect if existing IDs are already higher.">Set Next Dataset ID Floor
+        <input name="floor" type="number" min="1001" step="1" value="{{ effective_next }}"></label>
+      <button class="btn block">Apply ID Floor</button>
+    </form>
+    </div>
+  </div>
+</section>
+
+{# ------------------------------------------------------------------------------------------------ Appearance #}
+<section class="admin-pane" data-pane="site" role="tabpanel" hidden>
+  <div class="vcard narrow">
+    <h3 id="site">🎨 Site Appearance</h3>
+    <p class="caption">How the site presents itself to everyone, on the login page and in the sidebar.</p>
+    <form method="post" action="{{ url_for('admin.save_site') }}" enctype="multipart/form-data" class="site-form">
+      <label>Site Name<input name="name" maxlength="60" required value="{{ site.name }}"></label>
+      <label>Tagline <span class="caption">(optional, under the name)</span>
+        <input name="tagline" maxlength="120" value="{{ site.tagline }}" placeholder="e.g. Structural Biology Group"></label>
+      <label>Login Page Note <span class="caption">(optional, e.g. who to ask for an account)</span>
+        <textarea name="login_note" rows="2" maxlength="400">{{ site.login_note }}</textarea></label>
+      <div class="cols-2">
+        <label>Accent Colour<input name="accent" type="color" value="{{ site.accent }}"></label>
+        <div>
+          <div class="field-label" title="PNG, JPEG, WebP or GIF; shown at up to 256 px">Logo</div>
+          <div class="site-logo-row">
+            {% if site.logo_v %}<img src="{{ url_for('site_logo', v=site.logo_v) }}" alt="Current logo" class="site-logo-preview">{% endif %}
+            <input type="file" name="logo" accept="image/png,image/jpeg,image/webp,image/gif" aria-label="Logo file">
+            {% if site.logo_v %}<label class="check"><input type="checkbox" name="remove_logo" value="1"> Remove</label>{% endif %}
+          </div>
+        </div>
+      </div>
+      <button class="btn primary block">Save Appearance</button>
+    </form>
+  </div>
+</section>
+
+{# ------------------------------------------------------------------------------------------------ Activity #}
+<section class="admin-pane" data-pane="activity" role="tabpanel" hidden>
+  <div class="vcard">
+    <div class="sec-head"><h3>🕘 Recent Activity</h3><span class="grow"></span>
+      <select id="activity-who" aria-label="Show activity of">
+        <option value="">Everyone</option>
+        {% for u in users %}<option value="{{ u.email }}">{{ u.email }}</option>{% endfor %}
+      </select></div>
+    <div class="activity" id="activity">{{ hist.list(activity, show_grid=true) }}</div>
+    <button type="button" class="btn small block" id="activity-more" data-before="{{ activity[-1].id if activity }}" {{ 'hidden' if not activity_more }}>Load More</button>
+  </div>
+</section>
+
+<dialog class="confirm-dlg health-dlg" id="health-dlg">
+  <h4>🩺 Health Check</h4>
+  <div id="health-out"><p class="caption">Checking…</p></div>
+  <div class="btn-row end"><button type="button" class="btn" onclick="this.closest('dialog').close()">Close</button></div>
+</dialog>
+{% endblock %}
+{% block scripts %}
+<script>
+(() => {
+  // Grid box layout: click the corners in the order of slots 1, 2, 3 and 4.
+  const box = document.getElementById('layout-box'), step = document.getElementById('layout-step');
+  const value = document.getElementById('layout-value'), save = document.getElementById('layout-save');
+  const corners = [...box.querySelectorAll('.gb-slot')];
+  const NAMES = {TL: 'top left', TR: 'top right', BL: 'bottom left', BR: 'bottom right'};
+  let picks = null;
+  const prompt = () => step.innerHTML = picks.length < 4
+    ? `Click the corner of <b>slot ${picks.length + 1}</b>.`
+    : `New layout: ${picks.map((c, i) => `slot ${i + 1} ${NAMES[c]}`).join(', ')}. Save to use it.`;
+  document.getElementById('layout-start').addEventListener('click', e => {
+    picks = [];
+    e.currentTarget.textContent = '↺ Start Over';
+    save.disabled = true;
+    corners.forEach(c => {
+      c.querySelector('.gb-num').textContent = '';
+      c.classList.add('pickable');
+      c.setAttribute('tabindex', '0'); c.setAttribute('role', 'button');
+      c.querySelector('title').textContent = NAMES[c.dataset.corner];
+    });
+    prompt();
+    corners[0].focus();
+  });
+  function pick(c) {
+    if (!picks || picks.length >= 4 || picks.includes(c.dataset.corner)) return;
+    picks.push(c.dataset.corner);
+    c.querySelector('.gb-num').textContent = picks.length;
+    c.classList.remove('pickable');
+    c.removeAttribute('tabindex');
+    if (picks.length === 4) { value.value = picks.join(','); save.disabled = false; save.focus(); }
+    prompt();
+  }
+  corners.forEach(c => {
+    c.addEventListener('click', () => pick(c));
+    c.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(c); } });
+  });
+})();
+(() => {
+  // Members table doubles as the account picker.
+  const users = {{ users|tojson }}, form = document.getElementById('edit-user');
+  const $ = id => document.getElementById(id);
+  const rows = [...document.querySelectorAll('.members tbody tr')];
+  function open(tr) {
+    const u = users.find(x => String(x.id) === tr.dataset.uid); if (!u || !form) return;
+    $('eu-id').value = u.id; $('eu-title').textContent = u.email;
+    $('eu-email').value = u.email; $('eu-initials').value = u.initials; $('eu-role').value = u.role;
+    $('eu-name').value = u.name || '';
+    form.elements.password.value = '';
+    rows.forEach(r => r.classList.toggle('selected', r === tr));
+    form.hidden = false;
+    const del = $('delete-user');
+    if (del) {
+      const self = u.id === {{ g.user.id }}, n = u.n_all;
+      del.hidden = self;
+      $('du-id').value = u.id;
+      $('du-count').textContent = n + ' grid' + (n === 1 ? '' : 's') + (n > u.n_grids ? ` (${n - u.n_grids} in Trash)` : '');
+      $('du-transfer-wrap').hidden = $('du-some').hidden = !n; $('du-none').hidden = !!n;
+      const sel = $('du-transfer'); sel.value = ''; sel.required = !!n;
+      [...sel.options].forEach(o => { o.hidden = o.disabled = o.value === String(u.id); });
+      del.dataset.confirm = `Delete the account ${u.email}? They can no longer log in. This can't be undone.`;
+    }
+    form.scrollIntoView({block: 'nearest', behavior: 'smooth'});
+    $('eu-email').focus({preventScroll: true});
+  }
+  rows.forEach(tr => {
+    tr.addEventListener('click', () => open(tr));
+    tr.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(tr); } });
+  });
+  if ($('eu-close')) $('eu-close').addEventListener('click', () => { form.hidden = true; if ($('delete-user')) $('delete-user').hidden = true; rows.forEach(r => r.classList.remove('selected')); });
+
+  // Recent activity: one member or everyone, and older entries on demand.
+  const more = $('activity-more'), who = $('activity-who');
+  const list = () => document.querySelector('#activity ol.history');
+  async function page(before) {
+    const q = new URLSearchParams({who: who.value}); if (before) q.set('before', before);
+    const d = await (await fetch('{{ url_for("admin.activity_page") }}?' + q)).json();
+    const tmp = document.createElement('ol'); tmp.innerHTML = d.html;
+    localizeTimes(tmp);
+    return d.html !== undefined ? [tmp.children, d] : [[], d];
+  }
+  more.addEventListener('click', async () => {
+    more.disabled = true; more.textContent = 'Loading…';
+    try {
+      const [items, d] = await page(more.dataset.before);
+      list().append(...items);
+      more.dataset.before = d.before || ''; more.hidden = !d.more;
+    } catch (_) {}
+    more.disabled = false; more.textContent = 'Load More';
+  });
+  who.addEventListener('change', async () => {
+    const [items, d] = await page(null);
+    const box = $('activity');
+    let ol = list();
+    if (!ol) { box.innerHTML = '<ol class="history"></ol>'; ol = list(); }
+    ol.replaceChildren(...items);
+    box.querySelector('.activity-empty')?.remove();
+    if (!ol.children.length) ol.insertAdjacentHTML('afterend', '<p class="caption activity-empty">No activity from this member yet.</p>');
+    more.dataset.before = d.before || ''; more.hidden = !d.more;
+  });
+
+  // Members: find by email or initials.
+  $('member-q')?.addEventListener('input', e => {
+    const q = e.target.value.trim().toLowerCase();
+    rows.forEach(r => { r.hidden = !!q && !(r.cells[0].textContent + ' ' + r.cells[1].textContent).toLowerCase().includes(q); });
+  });
+
+  // Health check: results in a dialog (nothing on the page moves).
+  $('health-btn').addEventListener('click', async () => {
+    const dlg = $('health-dlg'), out = $('health-out');
+    out.innerHTML = '<p class="caption">Checking…</p>'; dlg.showModal();
+    try {
+      const r = await fetch('{{ url_for("admin.health_check") }}', {method: 'POST', headers: {'X-Requested-With': 'fetch'}});
+      const d = await r.json();
+      const esc = t => String(t).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
+      let h = d.ok ? '<p>✅ Everything looks fine.</p>' : '';
+      h += `<p>${d.integrity.join(' ') === 'ok' ? '✅' : '❌'} Database integrity: ${esc(d.integrity.join('; '))}</p>`;
+      h += `<p>${d.foreign_keys ? '❌' : '✅'} Broken links between tables: ${d.foreign_keys}</p>`;
+      h += `<p>${d.n_missing ? '⚠️' : '✅'} Images missing on disk: ${d.n_missing}</p>`;
+      if (d.missing.length) h += '<ul class="health-missing">' + d.missing.map(m => `<li><code>${esc(m.grid)}</code> ${esc(m.file)}</li>`).join('') + '</ul>';
+      out.innerHTML = h;
+    } catch (_) { out.innerHTML = '<p>❌ The check could not run.</p>'; }
+  });
+
+  // Tabs: the one in the address (#storage) or the last one used; kept across saves.
+  const tabs = [...document.querySelectorAll('.admin-tabs [role=tab]')], panes = [...document.querySelectorAll('.admin-pane')];
+  // The highlight slides to the chosen tab. The tabs differ in width and can wrap, so it is measured; it only starts
+  // sliding once it has been placed, and follows at once when the tabs themselves move (a narrower window).
+  const bar = document.querySelector('.admin-tabs'), knob = bar.querySelector('.tab-knob');
+  const placeKnob = () => {
+    const t = tabs.find(x => x.getAttribute('aria-selected') === 'true'); if (!t) return;
+    knob.style.transform = `translate(${t.offsetLeft}px, ${t.offsetTop}px)`;
+    knob.style.width = t.offsetWidth + 'px'; knob.style.height = t.offsetHeight + 'px';
+  };
+  new ResizeObserver(() => { bar.classList.remove('ready'); placeKnob(); void knob.offsetWidth; bar.classList.add('ready'); }).observe(bar);
+  const ALIAS = {site: 'site', 'box-layout': 'grids'};
+  function show(name, push) {
+    if (!tabs.some(t => t.dataset.tab === name)) name = 'overview';
+    tabs.forEach(t => { const on = t.dataset.tab === name; t.setAttribute('aria-selected', on); t.tabIndex = on ? 0 : -1; });
+    placeKnob();
+    panes.forEach(p => { p.hidden = p.dataset.pane !== name; });
+    try { sessionStorage.setItem('admin-tab', name); } catch (e) {}
+    if (push) history.replaceState(null, '', '#' + name);
+    document.querySelectorAll('.admin-pane:not([hidden]) .seg').forEach(s => window.segSync && segSync(s));
+  }
+  tabs.forEach((t, i) => {
+    t.addEventListener('click', () => show(t.dataset.tab, true));
+    t.addEventListener('keydown', e => {
+      const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0; if (!d) return;
+      const n = tabs[(i + d + tabs.length) % tabs.length]; n.focus(); show(n.dataset.tab, true);
+    });
+  });
+  const h = location.hash.slice(1);
+  let start = null; try { start = sessionStorage.getItem('admin-tab'); } catch (e) {}
+  show(ALIAS[h] || h || start || 'overview', false);
+  addEventListener('hashchange', () => { const k = location.hash.slice(1); show(ALIAS[k] || k, false); });
+})();
+</script>
+{% endblock %}

@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% from "_gridbox.html" import gridbox with context %}
+
+{% from "_mode_pick.html" import mode_pick with context %}
+{% block content %}
+<div class="page-head">
+  <div class="page-head-l">
+    <h2>Vitrification</h2>
+    {% if grid %}{{ mode_pick(v, 'edit-form', '' if can_edit else 'disabled') }}{% endif %}
+    {% if grids %}
+    <form method="get" class="grid-pick">
+      <select name="grid" data-autosubmit aria-label="Grid to edit">
+        {% for x in grids %}<option value="{{ x.grid_id }}" {{ 'selected' if grid and x.grid_id == grid.grid_id }}>{{ x.grid_id }} · {{ x.sample_name }}</option>{% endfor %}
+      </select>
+    </form>
+    {% endif %}
+  </div>
+  {% with tab = 2 %}{% include "_freeze_tabs.html" %}{% endwith %}
+</div>
+{% if not grid %}
+  <div class="alert info">No saved grids found in the database to edit.</div>
+{% else %}
+  {% if not can_edit %}<div class="alert warning">🔒 Read-only: this grid belongs to {{ grid.owner }}.</div>{% endif %}
+  <form method="post" id="edit-form" action="{{ url_for('freezing.edit_post', grid_id=grid.grid_id) }}">
+    <section class="vcard">
+      <h3 class="vcard-h">📦 Grid Type &amp; Location <code>{{ grid.grid_id }}</code></h3>
+      <div class="loc-row">
+        <div class="loc-type">{% with ro = not can_edit %}{% include "_grid_builder.html" %}{% endwith %}</div>
+        <div class="loc-place">
+          <div class="loc-fields one">
+            <label class="{{ 'invalid' if 'frozen_on' in errors }}" title="The day the grid was vitrified">Freezing Date
+              <input name="frozen_on" type="date" value="{{ frozen_on }}" max="{{ today }}" {{ 'disabled' if not can_edit }}></label>
+          </div>
+          {% if 'frozen_on' in errors %}<div class="field-err">⚠️ Enter a valid date that isn't in the future.</div>
+          {% elif not frozen_on %}<p class="caption">Freezing date not recorded; add it if you know it.</p>{% endif %}
+          <p class="caption"><a href="{{ url_for('inventory.history', grid_id=grid.grid_id) }}">🕘 Change history</a>
+            · <a href="{{ url_for('freezing.create', **{'from': grid.grid_id}) }}">⧉ New grid with these parameters</a></p>
+        </div>
+        {% if grid.grid_box_id and grid.slot_number %}
+          {{ gridbox(falcon, grid.grid_box_id, occupancy.get(grid.grid_box_id|int, {}), grid.slot_number|int) }}
+        {% else %}<span></span>{% endif %}
+      </div>
+    </section>
+    {% with ro = not can_edit %}{% include "_freeze_fields.html" %}{% endwith %}
+    {% if error_msg %}<div class="alert error">{{ error_msg }}</div>{% endif %}
+    <div class="save-bar">
+      <span class="save-id">Editing <b>{{ grid.grid_id }}</b></span>
+      <button class="btn primary" {{ 'disabled' if not can_edit }}>💾 Save Changes</button>
+    </div>
+  </form>
+{% endif %}
+{% endblock %}

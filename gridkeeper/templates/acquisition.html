@@ -1,0 +1,162 @@
+{% extends "base.html" %}
+{% block sidebar %}{% include "_grid_picker.html" %}{% endblock %}
+{% block content %}
+{% if grid %}
+{% set gid = grid.grid_id %}
+{% set ro = not can_edit %}
+{% set dis = 'disabled' if ro else '' %}
+{% with page='acquisition' %}{% include "_grid_header.html" %}{% endwith %}
+
+{# ---------------------------------------------------------------- sessions: one pill each, the open one highlighted #}
+<section class="sess-bar">
+  <span class="sess-label">Sessions</span>
+  {% if session_ids %}
+  <nav class="sess-pills" aria-label="Data collection sessions">
+    {% for s_id in session_ids %}
+    <a href="{{ url_for('acquisition.index', grid=gid, session=s_id) }}" class="{{ 'active' if s_id == sid }}"
+       {% if s_id == sid %}aria-current="true"{% endif %}>{% if s_id == sid %}<i class="sess-hl"></i>{% endif %}<span style="--vt: gk-sess-{{ s_id }}">{{ s_id }}</span></a>
+    {% endfor %}
+  </nav>
+  {% else %}<span class="caption">None yet</span>{% endif %}
+  <form method="post" action="{{ url_for('acquisition.new_session', grid_id=gid) }}" data-inplace>
+    <button class="btn small primary" {{ dis }} title="Start a new data collection session (gets the next free Dataset ID)">⚡ New Session</button>
+  </form>
+  <span class="grow"></span>
+  {% if sid %}
+  <span class="save-state" id="daq-state" aria-live="polite"></span>
+  {% if not ro %}
+  <div class="sid-edit">
+    <button type="button" class="icon-btn expand" id="sid-edit-btn" aria-pressed="false" aria-controls="sid-edit-form"
+            title="Change the Dataset ID" aria-label="Change the Dataset ID">✎<span class="lbl">Change ID</span></button>
+    <form method="post" action="{{ url_for('acquisition.renumber_session', grid_id=gid, sid=sid) }}" id="sid-edit-form" hidden data-inplace
+          data-confirm="Change Dataset ID {{ sid }}? Anything outside this app that uses {{ sid }} (folder names, notes) will not be updated."
+          data-confirm-ok="Change ID">
+      <input name="new_id" type="number" min="1" step="1" value="{{ sid }}" required aria-label="New Dataset ID"
+             title="IDs must be unique across all grids. The session map image is kept with the session.">
+      <button class="btn small primary">Save</button>
+    </form>
+  </div>
+  <form method="post" action="{{ url_for('acquisition.delete_session', grid_id=gid, sid=sid) }}" class="icon-form" data-inplace
+        data-confirm="Delete session {{ sid }} and its parameters?" data-confirm-ok="Delete Session">
+    <button class="icon-btn danger" title="Delete session {{ sid }}" aria-label="Delete session {{ sid }}">🗑</button>
+  </form>
+  {% endif %}
+  {% endif %}
+</section>
+
+{% if not session_ids %}
+  <div class="empty-state">
+    <div class="empty-icon">📊</div>
+    <p>No data collection sessions for this grid yet.</p>
+    <p class="caption">Each session gets a unique Dataset ID that you can use for folder names on the microscope and storage.</p>
+  </div>
+{% else %}
+{# cryo-ET grids collect tilt series: their own fields and wording (the grid's mode is set in Vitrification).
+   The form doesn't draw a box of its own (display: contents), so its cards sit in the page grid next to the map. #}
+{% macro num(name, label, v, fmt='%.2f', step='any', ph='', title='') %}
+  <label {% if title %}title="{{ title }}"{% endif %}>{{ label }}<input name="{{ name }}" type="number" step="{{ step }}" min="0"
+    value="{{ (fmt|format(v)) if v else '' }}" placeholder="{{ ph }}" {{ dis }}></label>
+{% endmacro %}
+<div class="daq-grid">
+  <form class="daq-form" data-autosave="{{ url_for('acquisition.save', grid_id=gid, sid=sid) }}" data-state="daq-state" onsubmit="return false">
+    <section class="vcard daq-optics">
+      <h3 class="vcard-h">🔬 Microscope &amp; Optics</h3>
+      <div class="cols-2 tight">
+        <label>Microscope<select name="microscopy_type" {{ dis }}>
+          {% for o in micro_opts %}<option {{ 'selected' if o == s.microscopy_type }}>{{ o }}</option>{% endfor %}</select></label>
+        <label>Magnification<input name="magnification" type="number" step="1" value="{{ s.magnification }}" {{ dis }}></label>
+        <label>Pixel Size (Å/px)<input name="pixel_size" type="number" step="any" value="{{ '%.4f'|format(s.pixel_size) }}" {{ dis }}></label>
+        <label>Spherical Aberration (mm)<input name="cs" type="number" step="any" value="{{ '%.2f'|format(s.cs) }}" {{ dis }}></label>
+        <label>Defocus Range (µm)<input name="defocus" value="{{ s.defocus }}" placeholder="e.g. -0.8 to -2.2" {{ dis }}></label>
+        {% if tomo %}
+        <label title="Starting tilt that matches the lamella's milling angle; 0 for unmilled grids">Pretilt (°)<input name="tilt_angle" type="number" step="any" value="{{ '%.1f'|format(s.tilt_angle) }}" {{ dis }}></label>
+        {% else %}
+        <label>Stage Tilt (°)<input name="tilt_angle" type="number" step="any" value="{{ '%.1f'|format(s.tilt_angle) }}" {{ dis }}></label>
+        {% endif %}
+      </div>
+    </section>
+
+    <section class="vcard daq-collect">
+      <h3 class="vcard-h">{{ '🎞️ Tilt Series' if tomo else '📸 Collection' }}</h3>
+      {% if tomo %}
+      <label>Collection Software<input name="software" value="{{ s.software }}" placeholder="e.g. SerialEM + PACEtomo, Tomo 5" {{ dis }}></label>
+      <div class="cols-3 tight tilt-row">
+        <label>Tilt Range (°)<input name="tilt_range" value="{{ s.tilt_range }}" placeholder="e.g. -60 to +60" {{ dis }}></label>
+        {{ num('tilt_step', 'Tilt Step (°)', s.tilt_step, '%g', ph='e.g. 3') }}
+        <label>Tilt Scheme<select name="tilt_scheme" {{ dis }}>
+          {% for o in tilt_schemes %}<option value="{{ o }}" {{ 'selected' if o == s.tilt_scheme }}>{{ o or '—' }}</option>{% endfor %}</select></label>
+      </div>
+      <div class="cols-3 tight">
+        <label title="Total dose over the whole tilt series">Total Dose (e⁻/Å²)<input name="dose" type="number" step="any" value="{{ '%.2f'|format(s.dose) }}" {{ dis }}></label>
+        {{ num('dose_per_tilt', 'Dose per Tilt (e⁻/Å²)', s.dose_per_tilt, '%g', ph='e.g. 3', title='Dose on each tilted image') }}
+        <label>Tilt Series Collected<input name="n_tilt_series" type="number" step="1" min="0" value="{{ s.n_tilt_series }}" {{ dis }}></label>
+      </div>
+      {% else %}
+      <div class="cols-3 tight">
+        <label>Total Dose (e⁻/Å²)<input name="dose" type="number" step="any" value="{{ '%.2f'|format(s.dose) }}" {{ dis }}></label>
+        <label>Exposures per Hole<input name="aq_per_hole" type="number" step="1" value="{{ s.aq_per_hole }}" {{ dis }}></label>
+        <label>Exposures Total<input name="aq_total" type="number" step="1" value="{{ s.aq_total }}" {{ dis }}></label>
+      </div>
+      {% endif %}
+      <div class="cols-3 tight">
+        <label>Acquisition Time (s)<input name="acquisition_time" type="number" step="any" value="{{ '%.2f'|format(s.acquisition_time) }}" {{ dis }}></label>
+        <label>File Type<select name="file_type" {{ dis }}>
+          {% for o in ft_opts %}<option {{ 'selected' if o == s.file_type }}>{{ o }}</option>{% endfor %}</select></label>
+        <label title="Frames (fractions) saved per {{ 'tilt' if tomo else 'movie' }}, e.g. EER or TIFF frames">Frames per {{ 'Tilt' if tomo else 'Movie' }}
+          <input name="frames" type="number" step="1" min="0" placeholder="e.g. {{ 10 if tomo else 40 }}" value="{{ s.frames if s.frames else '' }}" {{ dis }}></label>
+      </div>
+    </section>
+
+    <section class="vcard daq-files">
+      <h3 class="vcard-h">📁 Data &amp; Notes</h3>
+      <label>Raw Data<input name="raw_data_path" value="{{ s.raw_data_path }}" placeholder="/path/to/raw/{{ 'tilt-series' if tomo else 'movies' }}/" {{ dis }}></label>
+      <label>Processing<input name="proc_data_path" value="{{ s.proc_data_path }}" placeholder="/path/to/processing/directory/" {{ dis }}></label>
+      <label>Session Notes<textarea name="notes" rows="3" placeholder="Anything about this session: problems, settings that differ…" {{ dis }}>{{ s.notes }}</textarea></label>
+    </section>
+
+    <section class="vcard daq-outcome">
+      <h3 class="vcard-h">🎯 Processing Outcome</h3>
+      <div class="cols-outcome">
+        <label>Outcome<select name="outcome" {{ dis }}>
+          {% if s.outcome not in outcome_opts %}<option selected>{{ s.outcome }}</option>{% endif %}
+          {% for o in outcome_opts %}<option value="{{ o }}" {{ 'selected' if o == s.outcome }}>{{ o or '— Not Set —' }}</option>{% endfor %}</select></label>
+        {% if tomo %}
+        <label title="Tomograms reconstructed from this session">Tomograms<input name="n_tomograms" type="number" step="1" min="0" placeholder="e.g. 40"
+          value="{{ s.n_tomograms if s.n_tomograms else '' }}" {{ dis }}></label>
+        {% endif %}
+        <label title="{{ 'Of the subtomogram average, if one was made' if tomo }}">Resolution (Å)<input name="resolution" type="number" step="any" min="0" placeholder="e.g. {{ 8 if tomo else 3.1 }}"
+          value="{{ '%g'|format(s.resolution) if s.resolution else '' }}" {{ dis }}></label>
+        <label>{{ 'Subtomograms' if tomo else 'Final Particles' }}<input name="particles" type="number" step="1" min="0" placeholder="e.g. {{ 12000 if tomo else 250000 }}"
+          value="{{ s.particles if s.particles else '' }}" {{ dis }}></label>
+        <label>Symmetry<input name="symmetry" value="{{ s.symmetry }}" placeholder="e.g. C1, D2" {{ dis }}></label>
+      </div>
+      <label>Final Map / Result (path, EMDB/PDB ID or link)<input name="result_path" value="{{ s.result_path }}"
+        placeholder="{{ '/path/to/tomograms/ or EMD-12345' if tomo else '/path/to/final/map.mrc or EMD-12345' }}" {{ dis }}></label>
+    </section>
+  </form>
+
+  <section class="vcard daq-map">
+    <h3 class="vcard-h">🗺️ Grid Squares Used</h3>
+    {% with path=map_path, title='Session ' ~ sid ~ ' Map', action_url=url_for('acquisition.session_map', grid_id=gid, sid=sid),
+            fields={}, delete_action='delete', delete_label='Remove Image', upload_label='Upload an atlas with the grid squares used' %}
+      {% include "_image_block.html" %}
+    {% endwith %}
+  </section>
+</div>
+{% endif %}
+{% endif %}
+{% endblock %}
+{% block scripts %}
+<script>
+(() => {  // ✎ grows into "Change ID" and shows the ID field on the same line
+  const btn = document.getElementById('sid-edit-btn'), form = document.getElementById('sid-edit-form');
+  if (!btn) return;
+  btn.addEventListener('click', () => {
+    const on = btn.getAttribute('aria-pressed') !== 'true';
+    btn.setAttribute('aria-pressed', on); form.hidden = !on;
+    if (on) form.elements.new_id.select();
+  });
+  form.addEventListener('keydown', e => { if (e.key === 'Escape') btn.click(); });
+})();
+</script>
+{% endblock %}

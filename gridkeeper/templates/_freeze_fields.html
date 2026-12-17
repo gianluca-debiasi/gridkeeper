@@ -1,0 +1,89 @@
+{# Shared sample + vitrification cards (Create and Edit). Expects: v (values), errors, ro, catalog, recent, other #}
+{% set dis = 'disabled' if ro else '' %}
+{# type-ahead: the user's own earlier values per field, most used first (freezing.field_suggestions) #}
+{% set sug = suggest or {} %}
+{% set tomo = v.mode == 'tomo' %}
+{% set cells = tomo and v.tomo_sample == 'cells' %}
+{% macro lst(f) %}{% if sug.get(f) %}list="sug-{{ f }}" autocomplete="off"{% endif %}{% endmacro %}
+<div class="vit-cards">
+  <section class="vcard">
+    <h3 class="vcard-h">🧪 Sample</h3>
+    {# in cryo-ET mode the sample can be cells: the wording follows (app.js showMethod) #}
+    <label class="{{ 'invalid' if 'sample' in errors }}"><span data-em="spa" {{ 'hidden' if tomo }}>Protein Name</span><span
+      data-em="tomo" {{ 'hidden' if not tomo }}>Sample Name</span>
+      <input name="sample" value="{{ v.sample }}" placeholder="e.g. Protein A" {{ lst('sample') }} {{ dis }}></label>
+    {% if 'sample' in errors %}<div class="field-err">⚠️ The sample name is required.</div>{% endif %}
+    <label class="{{ 'invalid' if 'buffer' in errors }}"><span data-cells="0" {{ 'hidden' if cells }}>Buffer Composition</span><span
+      data-cells="1" {{ 'hidden' if not cells }}>Medium / Buffer</span>
+      <input name="buffer" value="{{ v.buffer }}" placeholder="e.g. 20 mM HEPES pH 7.5, 150 mM NaCl" {{ lst('buffer') }} {{ dis }}></label>
+    {% if 'buffer' in errors %}<div class="field-err">⚠️ Buffer Composition is required.</div>{% endif %}
+    <label data-field="conc" data-cells="0" {{ 'hidden' if cells }}>Protein Conc. (mg/mL)<input name="conc" type="number" step="any" min="0" value="{{ '%.2f'|format(v.conc) }}" {{ lst('conc') }} {{ dis }}></label>
+    <label>Freezing Notes<textarea name="freezing_notes" rows="2" {{ dis }}
+      placeholder="Anything worth remembering, e.g. ethane temperature or consistency">{{ v.freezing_notes }}</textarea></label>
+  </section>
+
+  <section class="vcard">
+    <h3 class="vcard-h">❄️ Vitrification</h3>
+    {# cryo-ET grids are always plunge frozen: no choice to make there #}
+    <div class="method-fixed" data-em="tomo" {{ 'hidden' if not tomo }}
+      title="{{ VITRIFICATION.plunge.hint }}">🧊 Plunge Freezing</div>
+    <div class="seg block method-pick" role="radiogroup" aria-label="Vitrification method" data-em="spa" {{ 'hidden' if tomo }}>
+      {% for key, m in VITRIFICATION.items() %}
+      <label title="{{ m.hint }}"><input type="radio" name="vitrification" value="{{ key }}"
+        {{ 'checked' if v.method == key }} {{ dis }}><span>{{ m.icon }} {{ m.label }}</span></label>
+      {% endfor %}
+    </div>
+    <label title="Detergent or other additive put into the sample just before vitrification (not the purification detergent; put that in the buffer). Leave blank if none.">Detergent / Additive
+      <input name="deterg" value="{{ '' if v.deterg == 'None' else v.deterg }}" placeholder="None" {{ lst('deterg') }} {{ dis }}></label>
+    {% for key, m in VITRIFICATION.items() %}
+    <div class="method-fields cols-{{ m.fields|length if m.fields|length < 4 else 2 }}" data-method="{{ key }}" {{ 'hidden' if v.method != key }}>
+      {% for pkey, form, label, d in m.fields %}
+      <label data-field="{{ form }}">{{ label }}<input name="{{ form }}" type="number" step="any" {{ 'min=0' if pkey != 'blot_force' }}
+        value="{{ '%g'|format(v[form]) if pkey == 'print_passes' else '%.2f'|format(v[form]) }}" {{ lst(form) }} {{ dis }}></label>
+      {% endfor %}
+    </div>
+    {% endfor %}
+    {% if bench %}{# planner only: settings for the bench sheet (they go into a grid's freezing notes) #}
+    <div class="method-fields cols-3" data-method="plunge" {{ 'hidden' if v.method != 'plunge' }}>
+      {% for key, label, _, _ in bench %}<label data-field="{{ key }}">{{ label }}<input name="{{ key }}" type="number" step="any"></label>{% endfor %}
+    </div>
+    {% endif %}
+  </section>
+</div>
+
+{# ---------------------------------------------------------------- cryo-ET only #}
+<section class="vcard tomo-card" data-em="tomo" {{ 'hidden' if not tomo }}>
+  <h3 class="vcard-h">🌀 Cryo-ET</h3>
+  <div class="tomo-top">
+    <div class="seg sample-pick" role="radiogroup" aria-label="What is on the grid">
+      {% for key, label in TOMO_SAMPLES.items() %}
+      <label><input type="radio" name="tomo_sample" value="{{ key }}" {{ 'checked' if v.tomo_sample == key }} {{ dis }}>
+        <span>{{ '🧪' if key == 'purified' else '🧫' }} {{ label }}</span></label>
+      {% endfor %}
+    </div>
+    {% for f in TOMO_FIELDS if f[3] == 'bool' %}
+    <label class="check" title="{{ f[6] }}"><input type="checkbox" name="{{ f[1] }}" value="1" {{ 'checked' if v[f[1]] }} {{ dis }}> ✂️ {{ f[2] }}</label>
+    {% endfor %}
+  </div>
+  {% macro tfield(f) %}
+  <label data-field="{{ f[1] }}" title="{{ f[6] }}" {% if f[5] == 'plunge' %}data-method="plunge" {{ 'hidden' if v.method != 'plunge' }}{% endif %}>{{ f[2] }}
+    {% if f[3] == 'choice' %}
+    <select name="{{ f[1] }}" {{ dis }}>{% for o in BLOT_SIDES %}<option {{ 'selected' if v[f[1]] == o }}>{{ o }}</option>{% endfor %}</select>
+    {% elif f[3] == 'number' %}
+    <input name="{{ f[1] }}" type="number" step="any" min="0" value="{{ '%g'|format(v[f[1]]) if v[f[1]] is not none else '' }}" {{ lst(f[1]) }} {{ dis }}>
+    {% else %}
+    <input name="{{ f[1] }}" value="{{ v[f[1]] }}" placeholder="{{ f[6].split('e.g. ')[1].split(' Leave blank')[0].rstrip('.') if 'e.g. ' in f[6] else '' }}" {{ lst(f[1]) }} {{ dis }}>
+    {% endif %}
+  </label>
+  {% endmacro %}
+  <div class="cols-3">
+    {% for f in TOMO_FIELDS if f[5] in ('all', 'plunge') and f[3] != 'bool' %}{{ tfield(f) }}{% endfor %}
+  </div>
+  <div class="cells-fields" data-cells="1" {{ 'hidden' if not cells }}>
+    <h4 class="vcard-sub">🧫 Cells</h4>
+    <div class="cols-3">
+      {% for f in TOMO_FIELDS if f[5] == 'cells' %}{{ tfield(f) }}{% endfor %}
+    </div>
+  </div>
+</section>
+{% if not ro %}{% for f, vals in sug.items() %}<datalist id="sug-{{ f }}">{% for x in vals %}<option value="{{ x }}">{% endfor %}</datalist>{% endfor %}{% endif %}

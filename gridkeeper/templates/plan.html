@@ -1,0 +1,554 @@
+{% extends "base.html" %}
+{% from "_mode_pick.html" import mode_pick with context %}
+{% block content %}
+<div class="page-head">
+  <div class="page-head-l">
+    <h2>Vitrification</h2>
+    {% if plan %}{{ mode_pick(v, 'plan-form') }}{% endif %}
+  </div>
+  {% with tab = 0 %}{% include "_freeze_tabs.html" %}{% endwith %}
+</div>
+
+{% if not plan %}
+<div class="empty-state">
+  <div class="empty-icon">📝</div>
+  <p>Plan your grids before you freeze them.</p>
+  <p class="caption">Fill in a form or a table, print the sheet for the bench, and turn the plan into grids once they're frozen.</p>
+  <form method="post" action="{{ url_for('freezing.plan_new') }}" data-inplace><button class="btn primary">＋ New Plan</button></form>
+</div>
+{% else %}
+<div class="plan-bar">
+  <form method="get" action="{{ url_for('freezing.plan') }}" data-inplace class="plan-pick">
+    <select name="plan" data-autosubmit aria-label="Plan to open">
+      {% for p in plans %}<option value="{{ p.id }}" {{ 'selected' if p.id == pid }}>{{ p.name }}{% if p.date %} · {{ p.date }}{% endif %} · {{ p.n }} grid{{ 's' if p.n != 1 }}</option>{% endfor %}
+    </select>
+  </form>
+  <form method="post" action="{{ url_for('freezing.plan_new') }}" data-inplace><button class="btn">＋ New Plan</button></form>
+  <form method="post" action="{{ url_for('freezing.plan_copy', pid=pid) }}" data-inplace><button class="btn" title="The same plan again, in your next free slots">⧉ Duplicate</button></form>
+  <form method="post" action="{{ url_for('freezing.plan_delete', pid=pid) }}" data-inplace
+        data-confirm="Delete this plan? Grids already created from it stay in the inventory." data-confirm-ok="Delete Plan">
+    <button class="icon-btn danger" title="Delete this plan" aria-label="Delete this plan">🗑</button></form>
+</div>
+
+<section class="vcard plan-head">
+  <label>Plan Name<input data-head="title" maxlength="120" value="{{ plan.title }}" placeholder="e.g. Protein A + DNA, salt series"></label>
+  <label>Date<input data-head="date" type="date" value="{{ plan.date }}"></label>
+  <label>Project<input data-head="project" maxlength="120" value="{{ plan.project }}" placeholder="e.g. proposal no."></label>
+  <label title="For the printed sheet. Boxes are put into pucks in the Puck Inventory.">Puck<input data-head="puck" maxlength="120" value="{{ plan.puck }}" placeholder="e.g. AB046"></label>
+  <label title="For the printed sheet">Position<input data-head="puck_pos" maxlength="120" value="{{ plan.puck_pos }}" placeholder="1-12"></label>
+  <label class="wide">Notes<textarea data-head="notes" rows="1" maxlength="2000" placeholder="For the whole session, e.g. clip the same day">{{ plan.notes }}</textarea></label>
+</section>
+
+<div class="plan-tools">
+  <div class="seg" role="radiogroup" aria-label="How to fill in the plan">
+    <label><input type="radio" name="plan_view" value="form"><span>🗒 Form</span></label>
+    <label><input type="radio" name="plan_view" value="table"><span>▦ Table</span></label>
+  </div>
+  <select id="pl-preset" aria-label="Fill in from a preset" title="Fills in the grid you're on"><option value="">📋 Fill in from a preset…</option>
+    {% for p in presets %}<option value="{{ p.id }}">{{ p.name }}{% if not p.mine %} ({{ p.owner }}, lab){% endif %}</option>{% endfor %}</select>
+  <input id="pl-copy" list="grid-sources" placeholder="⧉ Copy from a grid, e.g. AB-1-1" aria-label="Copy from a grid" title="Fills in the grid you're on" autocomplete="off">
+  <datalist id="grid-sources">{% for s in sources %}<option value="{{ s.id }}">{{ s.id }} — {{ s.sample }}</option>{% endfor %}</datalist>
+  <span class="grow"></span>
+  <button type="button" class="btn" id="pl-undo" disabled>↶ Undo</button>
+  <button type="button" class="btn" id="pl-renumber" title="Give the grids boxes and slots in a row, skipping those already used">⇅ Renumber</button>
+  <span class="plan-add"><input id="pl-n" type="number" min="1" max="{{ max_rows }}" value="1" aria-label="How many grids to add">
+    <button type="button" class="btn" id="pl-add" title="New grids start as copies of the last one">＋ Add Grids</button></span>
+</div>
+
+{# ---------------------------------------------------------------- one grid at a time #}
+<div id="view-form" hidden>
+  <nav class="plan-strip" id="pl-strip" aria-label="Planned grids"></nav>
+  <form id="plan-form" onsubmit="return false">
+    <fieldset class="bare" id="pl-fields">
+      <section class="vcard">
+        <h3 class="vcard-h">📦 Grid Type &amp; Location <code id="pl-id"></code>
+          <button type="button" class="icon-btn sm danger" id="pl-del" title="Take this grid out of the plan" aria-label="Take this grid out of the plan">✕</button></h3>
+        <div class="loc-row plan-loc">
+          <div class="loc-type">{% with ro = false %}{% include "_grid_builder.html" %}{% endwith %}</div>
+          <div class="loc-place"><div class="loc-fields two">
+            <label>Grid Box No.<input name="box" type="number" min="1" step="1"></label>
+            <label>Slot (1-4)<input name="slot" type="number" min="1" max="4" step="1"></label>
+          </div></div>
+        </div>
+      </section>
+      {% with ro = false %}{% include "_freeze_fields.html" %}{% endwith %}
+    </fieldset>
+  </form>
+</div>
+
+{# ---------------------------------------------------------------- all grids at once #}
+<div id="view-table" hidden>
+  <div class="pt-set">
+    <label data-em="spa">Method<select id="pt-method">{% for k, m in VITRIFICATION.items() %}<option value="{{ k }}">{{ m.icon }} {{ m.label }}</option>{% endfor %}</select></label>
+    <label data-em="tomo">On the Grid<select id="pt-sample">{% for k, l in TOMO_SAMPLES.items() %}<option value="{{ k }}">{{ l }}</option>{% endfor %}</select></label>
+    <p class="caption">Drag a cell's corner to copy it down (double-click: to the end), or type <kbd>"</kbd> for “same as above”. You can paste from Excel.</p>
+  </div>
+  <div class="table-wrap pt-wrap"><table class="pt" id="pt"><thead></thead><tbody></tbody></table></div>
+</div>
+<datalist id="pt-grids">{% for r in recent %}<option value="{{ r.label }}">{% endfor %}</datalist>
+
+<div class="save-bar plan-save">
+  <span class="save-id"><b id="pl-count"></b></span>
+  <span class="save-msg"><span class="save-state" id="pl-state" aria-live="polite"></span><span class="bar-note warn" id="pl-warn" hidden></span></span>
+  <button type="button" class="btn" id="pl-print" title="Opens the sheet; print it or save it as PDF there">🖨 Print / PDF</button>
+  <button type="button" class="btn primary" id="pl-create" title="After freezing: turn the plan into grids in the inventory">💾 Create Grids…</button>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+{% if plan %}
+<dialog id="pl-dlg" class="panel-dlg" aria-labelledby="pl-dlg-title">
+  <header><h3 id="pl-dlg-title">💾 Create Grids</h3>
+    <button type="button" class="x" aria-label="Close" onclick="this.closest('dialog').close()">×</button></header>
+  <form method="post" action="{{ url_for('freezing.plan_create', pid=pid) }}" data-inplace>
+    <section>
+      <p class="caption">Tick the grids you froze. They're added to the inventory with the details in the plan.</p>
+      <div class="table-wrap static"><table class="simple compact" id="pl-todo"><tbody></tbody></table></div>
+    </section>
+    <section class="btn-row spread">
+      <label>Freezing Date <input name="frozen_on" id="pl-date" type="date" required max="{{ today }}"></label>
+      <button class="btn primary" id="pl-go"></button>
+    </section>
+  </form>
+</dialog>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const plan = {{ plan|tojson }}, COLS = {{ columns|tojson }}, MAX = {{ max_rows }}, OTHER = {{ other|tojson }}, SIDES = {{ BLOT_SIDES|tojson }};
+  const ini = {{ initials|tojson }}, taken = new Set({{ taken|tojson }}), next = {{ next_slot|tojson }}, today = {{ today|tojson }};
+  const presets = {{ presets|tojson }};
+  const form = $('plan-form'), builder = form.querySelector('[data-builder]'), body = $('pt').tBodies[0];
+  const col = k => COLS.find(c => c.key === k);
+  const newKey = () => [...crypto.getRandomValues(new Uint8Array(5))].map(x => x.toString(16).padStart(2, '0')).join('');
+  const copy = x => JSON.parse(JSON.stringify(x));
+  let cur = 0, view = 'form';
+  try { view = localStorage.getItem('gk-plan-view') === 'table' ? 'table' : 'form'; } catch (_) {}
+
+  // ---------------------------------------------------------------- saving: a moment after each change
+  const pageId = newKey() + newKey();
+  let rev = {{ rev }}, seq = 0, dirty = false, sending = 0, refused = false, timer = null, chain = Promise.resolve();
+  const state = (text, cls) => { $('pl-state').textContent = text; $('pl-state').className = 'save-state ' + cls; };
+  const post = keepalive => fetch('{{ url_for("freezing.plan_save", pid=pid) }}', {method: 'POST', keepalive,
+    headers: {'Content-Type': 'application/json'}, body: JSON.stringify({plan, rev, page: pageId, seq: ++seq})});
+  const save = () => {
+    clearTimeout(timer);
+    if (!dirty || refused) return chain;
+    dirty = false; sending++;
+    return chain = chain.then(async () => {
+      try {
+        const r = await post(false);
+        if (r.status === 409) { refused = true; state('Not saved', 'err'); toast((await r.json()).msg, true); return; }
+        if (r.status === 401) { dirty = true; state('Not saved', 'err'); toast('Your session expired — reload the page and log in again.', true); return; }
+        if (!r.ok) throw new Error();
+        rev = (await r.json()).rev;
+        if (!dirty) state('✓ Saved', 'ok');
+      } catch (_) { dirty = true; state('Not saved, trying again…', 'err'); timer = setTimeout(save, 4000); }
+      finally { sending--; }
+    });
+  };
+  const changed = () => { dirty = true; if (!refused) state('Saving…', 'busy'); clearTimeout(timer); timer = setTimeout(save, 700); status(); };
+  addEventListener('pagehide', () => {   // leaving: send the newest state now, also if an older one is still on its way
+    if (refused || !(dirty || sending)) return;
+    clearTimeout(timer); dirty = false;
+    post(true).catch(() => {});
+  });
+
+  // ---------------------------------------------------------------- undo: the plan's grids before each change
+  const past = [];
+  const snap = () => JSON.stringify({rows: plan.rows, mode: plan.mode, method: plan.method, tomo_sample: plan.tomo_sample});
+  const mark = () => { const s = snap(); if (past[past.length - 1] !== s) { past.push(s); if (past.length > 60) past.shift(); } };
+  const undo = () => {
+    const now = snap();
+    while (past.length && past[past.length - 1] === now) past.pop();
+    if (!past.length) return;
+    Object.assign(plan, JSON.parse(past.pop()));
+    cur = Math.max(0, Math.min(cur, plan.rows.length - 1));
+    setKind(); changed(); draw();
+  };
+
+  // ---------------------------------------------------------------- what a plan shows, and what is wrong with it
+  const cols = () => {
+    const has = {method: plan.method, mode: plan.mode, cells: plan.mode === 'tomo' && plan.tomo_sample === 'cells'};
+    return COLS.filter(c => Object.entries(c.when).every(([k, v]) => has[k] === v));
+  };
+  const gridName = t => {          // mirrors gridtypes.compose()
+    if (!t.film) return '';
+    if (t.film === OTHER) return t.custom;
+    const [base, extra] = t.film.split(' + ');
+    const s = [base, t.hole, t.metal, t.mesh].filter(Boolean).join(' ');
+    return extra ? `${s} + ${extra}` : s;
+  };
+  const show = (r, c) => c.kind === 'grid' ? gridName(r.grid) : r[c.key] ?? '';
+  const clash = r => {
+    if (r.grid_id) return '';
+    if (taken.has(`${r.box}-${r.slot}`)) return `box ${r.box} slot ${r.slot} is already used`;
+    return plan.rows.some(x => x !== r && x.box === r.box && x.slot === r.slot) ? `box ${r.box} slot ${r.slot} is in the plan twice` : '';
+  };
+  const missing = r => {
+    const out = [];
+    if (!r.sample.trim()) out.push('sample name missing');
+    if (!r.buffer.trim()) out.push('buffer missing');
+    if (r.grid.film === OTHER ? !r.grid.custom : !r.grid.film || !r.grid.hole) out.push('grid type missing');
+    for (const c of cols()) if (c.when.method && !c.key.startsWith('pl_') && r[c.key] === null) out.push(c.label.split(' (')[0].toLowerCase() + ' missing');
+    return out;
+  };
+  const status = () => {
+    const n = plan.rows.length, done = plan.rows.filter(r => r.grid_id).length;
+    $('pl-count').textContent = `${n} grid${n === 1 ? '' : 's'}` + (done ? `, ${done} created` : '');
+    document.querySelector('.plan-pick option:checked').textContent = [plan.title.trim() || 'Untitled plan', plan.date, `${n} grid${n === 1 ? '' : 's'}`].filter(Boolean).join(' · ');
+    const bad = plan.rows.findIndex(clash);
+    $('pl-warn').hidden = bad < 0;
+    if (bad >= 0) $('pl-warn').textContent = `⚠️ Grid ${bad + 1}: ${clash(plan.rows[bad])}.`;
+    const now = snap();
+    $('pl-undo').disabled = !past.some(s => s !== now);
+    $('pl-create').disabled = !n || done === n;
+    $('pl-print').disabled = !n;
+    $('pl-add').disabled = n >= MAX;
+    [...body.rows].forEach((tr, i) => {
+      const r = plan.rows[i]; if (!r) return;
+      const why = clash(r);
+      tr.classList.toggle('clash', !!why); tr.cells[0].title = why;
+    });
+    $('pl-strip').querySelectorAll('button').forEach((b, i) => {
+      const r = plan.rows[i]; if (!r) return;
+      b.querySelector('span').textContent = `${r.box}-${r.slot}`;
+      b.title = `${ini}-${r.box}-${r.slot}${r.sample ? ' · ' + r.sample : ''}${r.grid_id ? ' · created' : ''}`;
+      b.classList.toggle('clash', !!clash(r));
+    });
+    const r = plan.rows[cur];
+    $('pl-id').textContent = r ? `${ini}-${r.box}-${r.slot}` : '';
+  };
+
+  // ---------------------------------------------------------------- the form
+  const setKind = () => {   // SPA / cryo-ET, method and sample kind: one choice for the whole plan, held by the form's own switches
+    form.elements.em_mode.value = plan.mode; form.elements.vitrification.value = plan.method; form.elements.tomo_sample.value = plan.tomo_sample;
+    $('pt-method').value = plan.method; $('pt-sample').value = plan.tomo_sample;
+    window.showMethod?.(form);
+  };
+  const toForm = () => {
+    const r = plan.rows[cur];
+    form.hidden = !r;
+    if (!r) return;
+    for (const c of COLS) {
+      const el = form.elements[c.key];
+      if (c.kind === 'grid' || !el) continue;
+      if (c.kind === 'bool') el.checked = r[c.key]; else el.value = r[c.key] ?? '';
+    }
+    form.elements.box.value = r.box; form.elements.slot.value = r.slot;
+    builder.setGrid?.(r.grid);
+    $('pl-fields').disabled = !!r.grid_id;
+  };
+  const fromForm = el => {
+    const r = plan.rows[cur], k = el.name; if (!r || r.grid_id || !k) return;
+    if (k.startsWith('grid_')) {
+      const g = n => form.elements['grid_' + n].value.trim(), other = g('film') === OTHER;
+      r.grid = {film: g('film'), hole: other ? '' : g('hole'), metal: other ? '' : g('metal'), mesh: other ? '' : g('mesh'), custom: other ? g('custom') : ''};
+    } else if (k === 'box' || k === 'slot') {
+      const n = Math.round(+el.value); if (!(n >= 1) || (k === 'slot' && n > 4)) return;
+      r[k] = n;
+    } else if (el.type === 'checkbox') r[k] = el.checked;
+    else if (el.type === 'number') { if (el.validity.badInput) return; r[k] = el.value === '' ? null : +el.value; }
+    else if (col(k)) r[k] = el.value;
+    else return;
+    changed();
+  };
+  form.addEventListener('focusin', mark);
+  form.addEventListener('input', e => { if (e.target.type !== 'radio') fromForm(e.target); });
+  // (on the document: the SPA / cryo-ET switch belongs to the form but sits in the page header)
+  document.addEventListener('change', e => {
+    const el = e.target; if (el.form !== form || !['em_mode', 'vitrification', 'tomo_sample'].includes(el.name)) return;
+    mark();
+    plan.mode = form.elements.em_mode.value;
+    plan.method = plan.mode === 'tomo' ? 'plunge' : form.elements.vitrification.value;
+    plan.tomo_sample = form.elements.tomo_sample.value;
+    $('pt-method').value = plan.method; $('pt-sample').value = plan.tomo_sample;
+    changed(); if (view === 'table') drawTable();
+  });
+  // the builder first corrects the metal for films that come in one metal only
+  builder.addEventListener('change', e => setTimeout(() => fromForm(e.target)));
+  builder.addEventListener('click', e => { if (e.target.closest('.chip')) { mark(); setTimeout(() => fromForm(form.elements.grid_film)); } });
+
+  const strip = $('pl-strip');
+  const knob = document.createElement('i'); knob.className = 'ps-hl';
+  const placeKnob = () => {
+    const b = strip.querySelectorAll('button')[cur];
+    knob.hidden = !b;
+    if (b) Object.assign(knob.style, {transform: `translate(${b.offsetLeft}px, ${b.offsetTop}px)`, width: b.offsetWidth + 'px', height: b.offsetHeight + 'px'});
+  };
+  const pick = () => strip.querySelectorAll('button').forEach((b, i) => {
+    b.classList.toggle('on', i === cur); if (i === cur) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current');
+  });
+  const drawStrip = () => {
+    strip.querySelectorAll('button').forEach(b => b.remove());
+    if (!knob.isConnected) strip.prepend(knob);
+    plan.rows.forEach((r, i) => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.append(document.createElement('span'), r.grid_id ? ' ✓' : '');
+      b.onclick = () => { cur = i; toForm(); pick(); status(); placeKnob(); };
+      strip.append(b);
+    });
+    pick(); status(); placeKnob();
+    requestAnimationFrame(() => requestAnimationFrame(() => strip.classList.add('ready')));
+  };
+  new ResizeObserver(placeKnob).observe(strip);
+
+  // ---------------------------------------------------------------- the table
+  const PLACE = [{key: 'box', short: 'Box', label: 'Grid box number', kind: 'place', units: []}, {key: 'slot', short: 'Slot', label: 'Slot in the box, 1 to 4', kind: 'place', units: []}];
+  const tcols = () => [...PLACE, ...cols()];
+  const cellAt = (i, k) => body.rows[i]?.querySelector(`[data-k="${k}"]`);
+  const focusCell = (i, k) => { const el = cellAt(i, k); if (el) { el.focus(); el.select?.(); } return !!el; };
+  const drawTable = () => {
+    const cs = tcols(), head = document.createElement('tr');
+    for (const [text, title, cls] of [['#', '', 'n'], ...cs.map(c => [c.short, c.label, 'k-' + c.kind + ' c-' + c.key]), ['', '', 'act']]) {
+      const th = document.createElement('th'); th.textContent = text; th.title = title; th.className = cls; head.append(th);
+    }
+    $('pt').tHead.replaceChildren(head);
+    body.replaceChildren(...plan.rows.map((r, i) => {
+      const tr = document.createElement('tr'), n = tr.insertCell();
+      n.className = 'n'; n.textContent = i + 1;
+      tr.classList.toggle('on', i === cur); tr.classList.toggle('done', !!r.grid_id);
+      for (const c of cs) {
+        const td = tr.insertCell(), el = document.createElement(c.kind === 'choice' ? 'select' : 'input');
+        if (c.kind === 'choice') { SIDES.forEach(o => el.add(new Option(o, o))); el.value = r[c.key]; }
+        else if (c.kind === 'bool') { el.type = 'checkbox'; el.checked = r[c.key]; }
+        else {
+          el.value = show(r, c); el.autocomplete = 'off';
+          const list = c.kind === 'grid' ? 'pt-grids' : c.kind === 'text' ? 'sug-' + c.key : null;
+          if (!list) el.inputMode = 'decimal'; else if ($(list)) el.setAttribute('list', list);
+          if (c.kind === 'grid') el.placeholder = 'e.g. 2/1 Cu 300';
+        }
+        el.dataset.k = c.key; el.disabled = !!r.grid_id; el.setAttribute('aria-label', `${c.label}, grid ${i + 1}`);
+        td.className = 'k-' + c.kind; td.append(el);
+      }
+      const x = tr.insertCell(); x.className = 'act';
+      if (r.grid_id) { x.textContent = '✓'; x.title = `Created as ${r.grid_id}`; }
+      else x.innerHTML = '<button type="button" class="icon-btn sm danger" tabindex="-1" title="Take this grid out of the plan" aria-label="Take this grid out of the plan">✕</button>';
+      return tr;
+    }));
+    status();
+  };
+  const bad = (c, text) => toast(c.kind === 'place' ? `“${text}” isn't a ${c.key === 'box' ? 'box number' : 'slot (1 to 4)'}.`
+    : `“${text}” isn't a number${c.units.length ? ` in ${c.units[0]}` : ''}.`, true);
+  let unread = [];   // grid types typed as text, to be read by the server ("2/1 300 Cu")
+  // put typed or pasted text into a cell; false if it doesn't fit there
+  const put = (i, c, text) => {
+    const r = plan.rows[i]; text = text.trim();
+    if (!r || r.grid_id) return true;
+    if (/^(["”“″〃]|'')$/.test(text) && c.kind !== 'place') { if (i) r[c.key] = copy(plan.rows[i - 1][c.key]); return true; }
+    if (c.kind === 'grid') {
+      if (text === gridName(r.grid)) return true;
+      r.grid = {film: text ? OTHER : '', hole: '', metal: '', mesh: '', custom: text};
+      if (text) unread.push([i, text]);
+    } else if (c.kind === 'num' || c.kind === 'place') {
+      let t = text.toLowerCase().replace(/^([-+]?\d+),(\d+)/, '$1.$2').replace(/^[−–]/, '-');
+      const u = c.units.find(u => t.endsWith(u)); if (u) t = t.slice(0, -u.length).trim();
+      if (c.kind === 'place') { const n = +t; if (!Number.isInteger(n) || n < 1 || n > (c.key === 'slot' ? 4 : 99999)) return false; r[c.key] = n; }
+      else if (!t) r[c.key] = null;
+      else if (/^[-+]?(\d+\.?\d*|\.\d+)$/.test(t)) r[c.key] = +t;
+      else return false;
+    } else if (c.kind === 'bool') r[c.key] = /^(y|yes|x|1|true|✓)$/i.test(text);
+    else if (c.kind === 'choice') { const o = SIDES.find(o => o.toLowerCase() === text.toLowerCase()); if (!o) return false; r[c.key] = o; }
+    else r[c.key] = text;
+    return true;
+  };
+  const readGrids = async () => {
+    const todo = unread; unread = [];
+    if (!todo.length) return;
+    try {
+      const q = new URLSearchParams(todo.map(([, t]) => ['q', t]));
+      const out = await (await fetch('{{ url_for("freezing.plan_grid_types") }}?' + q)).json();
+      const read = new Map(todo.map(([, t], n) => [t, out[n].grid]));
+      plan.rows.forEach((r, i) => {   // every row with that text: it may have been copied down meanwhile
+        const t = r.grid.custom; if (r.grid_id || r.grid.film !== OTHER || !read.has(t)) return;
+        r.grid = copy(read.get(t));
+        const el = cellAt(i, 'grid');
+        if (el && el.value === t) el.value = gridName(r.grid);
+      });
+      changed();
+    } catch (_) {}   // it stays as typed
+  };
+  const redraw = (i, k) => { drawTable(); changed(); readGrids(); if (k) focusCell(Math.min(i, plan.rows.length - 1), k); };
+  const fill = (from, to, k) => {
+    mark();
+    const src = plan.rows[from][k];
+    for (let i = Math.min(from, to); i <= Math.max(from, to); i++) if (i !== from && !plan.rows[i].grid_id) plan.rows[i][k] = copy(src);
+    redraw(from, k);
+  };
+  const at = el => ({i: el.closest('tr').sectionRowIndex, c: tcols().find(c => c.key === el.dataset.k)});
+  const commit = el => {
+    const {i, c} = at(el), r = plan.rows[i]; if (!r) return;
+    mark();
+    if (c.kind === 'bool') r[c.key] = el.checked;
+    else {
+      const text = el.value;
+      if (!put(i, c, text)) bad(c, text.trim());
+      el.value = show(r, c);
+    }
+    changed(); readGrids();
+  };
+  body.addEventListener('change', e => { if (e.target.dataset.k) commit(e.target); });
+  const handle = document.createElement('i');
+  handle.className = 'pt-fill'; handle.title = 'Drag to copy this value; double-click to copy it to the end';
+  body.addEventListener('focusin', e => {
+    if (!e.target.dataset.k) return;
+    const {i, c} = at(e.target);
+    if (cur !== i) { cur = i; [...body.rows].forEach((tr, n) => tr.classList.toggle('on', n === i)); }
+    if (c.kind === 'place') handle.remove(); else e.target.parentNode.append(handle);
+  });
+  const own = () => { const el = handle.parentNode.firstElementChild, {i, c} = at(el); if (c.kind !== 'bool' && el.value !== String(show(plan.rows[i], c))) commit(el); return {i, k: c.key}; };
+  handle.addEventListener('pointerdown', e => {
+    e.preventDefault();
+    const {i: from, k} = own(); let to = from;
+    handle.setPointerCapture(e.pointerId);
+    const move = ev => {
+      const n = [...body.rows].findIndex(tr => ev.clientY < tr.getBoundingClientRect().bottom);
+      to = n < 0 ? body.rows.length - 1 : n;
+      [...body.rows].forEach((x, n) => cellAt(n, k).parentNode.classList.toggle('filling', n >= Math.min(from, to) && n <= Math.max(from, to)));
+    };
+    const end = ev => {
+      handle.removeEventListener('pointermove', move); handle.removeEventListener('pointerup', end); handle.removeEventListener('pointercancel', end);
+      body.querySelectorAll('.filling').forEach(x => x.classList.remove('filling'));
+      if (to !== from && ev.type === 'pointerup') fill(from, to, k);
+    };
+    for (const [t, f] of [['pointermove', move], ['pointerup', end], ['pointercancel', end]]) handle.addEventListener(t, f);
+  });
+  handle.addEventListener('dblclick', () => { const {i, k} = own(); if (i < plan.rows.length - 1) fill(i, plan.rows.length - 1, k); });
+  body.addEventListener('keydown', e => {
+    const el = e.target; if (!el.dataset.k || e.isComposing) return;
+    const {i, c} = at(el), mod = e.ctrlKey || e.metaKey;
+    const step = mod || e.altKey ? 0 : e.key === 'ArrowDown' || (e.key === 'Enter' && !e.shiftKey) ? 1 : e.key === 'ArrowUp' || e.key === 'Enter' ? -1 : 0;
+    if (mod && e.key.toLowerCase() === 'd') {
+      e.preventDefault();
+      if (i && c.kind !== 'place') { mark(); plan.rows[i][c.key] = copy(plan.rows[i - 1][c.key]); redraw(i, c.key); }
+    } else if (mod && !e.shiftKey && e.key.toLowerCase() === 'z' && (c.kind === 'bool' || el.value === String(show(plan.rows[i], c)))) {
+      e.preventDefault(); undo(); focusCell(Math.min(i, plan.rows.length - 1), c.key);
+    } else if (step && (e.key === 'Enter' || !(c.kind === 'choice' || el.list))) {   // (arrows walk a suggestion list)
+      e.preventDefault();
+      if (!focusCell(i + step, c.key)) { el.blur(); el.focus(); }
+    }
+  });
+  body.addEventListener('paste', e => {
+    const el = e.target, text = e.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n').replace(/\n+$/, '');
+    if (!el.dataset.k || !/[\t\n]/.test(text)) return;
+    e.preventDefault(); mark();
+    const {i, c} = at(el), cs = tcols(), x0 = cs.indexOf(c);
+    let wrong = 0, cut = 0;
+    text.split('\n').forEach((line, dy) => {
+      if (i + dy >= plan.rows.length && !add(1)) { cut++; return; }
+      line.split('\t').forEach((t, dx) => { if (cs[x0 + dx] && !put(i + dy, cs[x0 + dx], t)) wrong++; });
+    });
+    redraw(i, c.key);
+    if (cut) toast(`A plan holds up to ${MAX} grids; ${cut} pasted row${cut === 1 ? ' was' : 's were'} left out.`, true);
+    else if (wrong) toast(`${wrong} pasted cell${wrong === 1 ? ' doesn’t' : 's don’t'} fit the column and kept the old value.`, true);
+  });
+  body.addEventListener('click', e => { if (e.target.closest('.act button')) remove(e.target.closest('tr').sectionRowIndex); });
+
+  // ---------------------------------------------------------------- adding, removing, placing
+  const after = (box, slot) => slot < 4 ? [box, slot + 1] : [box + 1, 1];
+  const free = (box, slot, used) => { while (taken.has(`${box}-${slot}`) || used.has(`${box}-${slot}`)) [box, slot] = after(box, slot); return [box, slot]; };
+  const blank = () => Object.fromEntries(COLS.map(c => [c.key, c.kind === 'num' ? null : c.kind === 'bool' ? false : c.kind === 'choice' ? SIDES[0]
+    : c.kind === 'grid' ? {film: '', hole: '', metal: '', mesh: '', custom: ''} : '']));
+  const add = n => {               // each new grid is a copy of the last one, in the next free slot
+    n = Math.min(n, MAX - plan.rows.length); if (n < 1) return false;
+    while (n--) {
+      const last = plan.rows[plan.rows.length - 1], r = last ? copy(last) : blank();
+      const used = new Set(plan.rows.map(x => `${x.box}-${x.slot}`));
+      [r.box, r.slot] = last ? free(...after(last.box, last.slot), used) : free(...next, used);
+      r.key = newKey(); delete r.grid_id;
+      plan.rows.push(r);
+    }
+    return true;
+  };
+  const remove = i => { mark(); plan.rows.splice(i, 1); cur = Math.max(0, Math.min(cur > i ? cur - 1 : cur, plan.rows.length - 1)); changed(); draw(); };
+  $('pl-undo').onclick = undo;
+  $('pl-del').onclick = () => remove(cur);
+  $('pl-add').onclick = () => {
+    const first = plan.rows.length;
+    mark(); if (!add(Math.max(1, Math.round(+$('pl-n').value) || 1))) return;
+    cur = first; changed(); draw();
+    if (view === 'table') focusCell(first, 'sample');
+  };
+  $('pl-renumber').onclick = () => {
+    const todo = plan.rows.filter(r => !r.grid_id), used = new Set(plan.rows.filter(r => r.grid_id).map(r => `${r.box}-${r.slot}`));
+    if (!todo.length) return;
+    mark();
+    let p = taken.has(`${todo[0].box}-${todo[0].slot}`) ? next : [todo[0].box, todo[0].slot];
+    for (const r of todo) { [r.box, r.slot] = p = free(...p, used); p = after(...p); }
+    changed(); draw();
+  };
+
+  // ---------------------------------------------------------------- filling in from a preset or a grid
+  const apply = (f, label) => {
+    const r = plan.rows[cur]; if (!r) return;
+    if (r.grid_id) { toast('That grid is already created. Pick another one.', true); return; }
+    mark();
+    for (const c of COLS) if (c.key in f) r[c.key] = c.key === 'deterg' && f.deterg === 'None' ? '' : c.key === 'conc' ? f.conc || null : copy(f[c.key]);
+    if (f.mode) plan.mode = f.mode;
+    if (f.mode === 'tomo' && f.tomo_sample) plan.tomo_sample = f.tomo_sample;
+    plan.method = plan.mode === 'tomo' ? 'plunge' : f.method || plan.method;
+    setKind(); changed(); draw(); toast(`Grid ${cur + 1} filled in from ${label}.`);
+  };
+  $('pl-preset').onchange = e => { const p = presets.find(x => String(x.id) === e.target.value); e.target.value = ''; if (p) apply(p.fields, `“${p.name}”`); };
+  $('pl-copy').addEventListener('change', async e => {
+    const id = e.target.value.trim().toUpperCase(); if (!id) return;
+    try {
+      const r = await fetch('{{ url_for("freezing.source", grid_id="__ID__") }}'.replace('__ID__', encodeURIComponent(id)));
+      if (!r.ok) throw new Error();
+      apply((await r.json()).fields, id); e.target.value = '';
+    } catch (_) { toast('No grid with that ID.', true); }
+  });
+
+  // ---------------------------------------------------------------- the two views
+  const draw = () => {
+    $('view-form').hidden = view !== 'form'; $('view-table').hidden = view !== 'table';
+    if (view === 'form') { toForm(); drawStrip(); } else drawTable();
+  };
+  document.querySelectorAll('[name=plan_view]').forEach(r => {
+    r.checked = r.value === view;
+    r.addEventListener('change', () => { view = document.querySelector('[name=plan_view]:checked').value; try { localStorage.setItem('gk-plan-view', view); } catch (_) {} draw(); });
+  });
+  for (const [id, name] of [['pt-method', 'vitrification'], ['pt-sample', 'tomo_sample']])
+    $(id).addEventListener('change', e => {
+      form.elements[name].value = e.target.value;
+      [...form.elements[name]].find(x => x.checked).dispatchEvent(new Event('change', {bubbles: true}));
+    });
+  document.querySelectorAll('[data-head]').forEach(el => el.addEventListener('input', () => { plan[el.dataset.head] = el.value; changed(); }));
+
+  // ---------------------------------------------------------------- printing and creating
+  const settled = async () => { document.activeElement?.blur(); await save(); return !dirty && !refused; };
+  $('pl-print').onclick = async () => {
+    const w = open('about:blank');   // opened by the click itself, or the browser blocks it
+    const ok = await settled();
+    if (ok && w) w.location = new URL('{{ url_for("freezing.plan_print", pid=pid) }}', location.href).href;
+    else { w?.close(); toast(ok ? 'Your browser blocked the new tab. Allow pop-ups for this site.' : 'The plan isn’t saved yet, so it can’t be printed.', true); }
+  };
+  const dlg = $('pl-dlg'), todo = $('pl-todo').tBodies[0];
+  const count = () => { const n = todo.querySelectorAll('input:checked').length; $('pl-go').textContent = n === 1 ? '💾 Create 1 Grid' : `💾 Create ${n} Grids`; $('pl-go').disabled = !n; };
+  $('pl-create').onclick = async () => {
+    if (!await settled()) { toast('The plan isn’t saved yet. Try again in a moment.', true); return; }
+    todo.replaceChildren(...plan.rows.filter(r => !r.grid_id).map(r => {
+      const why = [...missing(r), clash(r)].filter(Boolean), tr = document.createElement('tr'), box = document.createElement('input');
+      const id = `${ini}-${r.box}-${r.slot}`;
+      Object.assign(box, {type: 'checkbox', name: 'row', value: r.key, checked: !why.length, disabled: !!why.length});
+      box.setAttribute('aria-label', id);
+      tr.insertCell().append(box);
+      for (const t of [id, r.sample, r.conc ? `${r.conc} mg/mL` : '', gridName(r.grid), why.length ? '⚠️ ' + why.join(', ') : '']) tr.insertCell().textContent = t;
+      return tr;
+    }));
+    $('pl-date').value = plan.date && plan.date <= today ? plan.date : today;
+    count(); dlg.showModal();
+  };
+  todo.addEventListener('change', count);
+  dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); });
+
+  $('pt-method').value = plan.method; $('pt-sample').value = plan.tomo_sample;
+  document.querySelectorAll('.pt-set [data-em]').forEach(el => { el.hidden = el.dataset.em !== plan.mode; });
+  draw();
+  // app.js runs after this script and sets up the grid type builder: fill the form once it's there
+  const ready = () => { if (builder.setGrid) { toForm(); setKind(); } else setTimeout(ready, 10); };
+  ready();
+})();
+</script>
+{% endif %}
+{% endblock %}

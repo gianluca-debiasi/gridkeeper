@@ -1,0 +1,398 @@
+{% extends "base.html" %}
+{% from "_puck.html" import puck as puck_svg with context %}
+{% from "_gridbox.html" import gridbox with context %}
+{% from "_help.html" import help %}
+{% from "_empty_boxes.html" import empty_boxes_panel with context %}
+{% block content %}
+<div class="page-head">
+  <h2>🧊 Puck Inventory</h2>
+</div>
+<div class="boxes-legend" aria-label="Colour key">
+  {% for st, col in STATUS_COLORS.items() %}<span><i style="background: {{ col }}"></i>{{ st }}</span>{% endfor %}
+  <span><i class="lg-moved">↪</i>Moved here</span>
+  <span><i class="lg-moved lg-moved-out">↗</i>Moved away (empty)</span>
+</div>
+
+{{ empty_boxes_panel(empty_boxes(), 'boxes') }}
+{% if not racks %}
+<div class="alert info">No racks or pucks yet. An admin adds them in the Admin panel; boxes are then stored in pucks
+  here, by dragging them from 🧪 Falcon Tubes.</div>
+{% endif %}
+{% if racks or falcons %}
+<div class="storage" id="storage">
+  <nav class="rack-tabs" aria-label="Racks">
+    <button type="button" class="rack-tab falcon-tab" id="falcon-tab" {% if not falcons %}hidden{% endif %}
+            title="Boxes not in a puck, loose in their falcon tubes. Drop a box from a puck here to take it out."><i></i>🧪 Falcon Tubes</button>
+    {% for r in racks %}<button type="button" class="rack-tab" data-rack-i="{{ loop.index0 }}" style="--rack: {{ r.color }}"><i></i>{{ r.id or 'Not in a rack' }}</button>{% endfor %}
+    <span class="grow"></span>
+    {% call help('rack-help', 'ℹ️ How the racks work', 'How the racks work') %}
+      <p>Each rack lists its pucks, top level first, with how full each one is. Scroll over it (or use the ↑ ↓ keys, the ▲▼ buttons, or click a puck)
+        to bring up each puck, seen from above. Scrolling past the first or last puck moves to the previous or next rack.</p>
+      <p>Click a box in the puck to see its grids. Drag it to move it:</p>
+      <ul>
+        <li>onto another box to swap the two,</li>
+        <li>onto a puck in the rack for its first free position (hold it there to bring that puck up and pick the position),</li>
+        <li>onto a rack tab, held there, to switch racks,</li>
+        <li>onto 🧪 Falcon Tubes to take it out of its puck.</li>
+      </ul>
+      <p>↶ Back undoes moves one by one. Boxes loose in falcon tubes are under 🧪 Falcon Tubes: drag one onto a rack tab, then into a puck.</p>
+    {% endcall %}
+    <button type="button" class="btn small" id="move-back" disabled title="Undo the last box move">↶ Back</button>
+  </nav>
+  <div class="storage-stage" tabindex="0"
+       aria-label="Racks: the up and down arrows bring up each puck; past the first or last puck of a rack, the previous or next rack.">
+    {% for r in racks %}
+    {% set levels = r.pucks.keys()|sort %}
+    <section class="rack-car" data-rack-i="{{ loop.index0 }}" id="rack-{{ r.id|urlencode if r.id else '' }}"
+             style="--rack: {{ r.color }}" {% if not loop.first %}hidden{% endif %}>
+      <header class="rack-head">
+        <h3>{{ r.id or 'Pucks Not in a Rack' }}</h3>
+        <span class="caption">{% if levels %}(Pucks {{ r.pucks[levels[0]] }}{% if levels|length > 1 %}–{{ r.pucks[levels[-1]] }}{% endif %}){% endif %}{% if r.type %} · {{ PUCK_TYPES[r.type].name }} pucks{% endif %}</span>
+      </header>
+      <div class="rack-body">
+        <div class="rack-stack {{ 'no-rack' if not r.id }}">
+          <div class="rack-top" aria-hidden="true">{% if r.id %}<span class="pk-disc-lv">Lvl</span>{% endif %}<span>Puck</span><span class="rt-n">Boxes</span></div>
+          {% for lv in r.stack %}
+            {% if lv.puck %}
+            {% set lock = puck_access(lv.puck) %}{% set tag = puck_tag(lv.puck) if multi_lab() else '' %}
+            {% set n_undecided = lv.contents.values()|selectattr('undecided')|list|length %}
+            <button type="button" class="pk-disc {{ 'locked' if lock }} {{ 'has-undecided' if n_undecided }}" data-puck="{{ lv.puck }}" style="--c: {{ puck_color(lv.puck) }}"
+                    {% if lock %}title="🔒 {{ lock }}"{% elif tag %}title="Puck {{ lv.puck }} · {{ tag }}"{% endif %}
+                    aria-label="{% if r.id %}Level {{ lv.level }}: {% endif %}puck {{ lv.puck }}, {{ lv.contents|length }} of 12 boxes{% if lock %}. {{ lock }}{% endif %}">
+              {%- set n = lv.contents|length %}
+              <span class="pk-disc-lv">{{ lv.level if r.id }}</span><i class="pk-disc-dot"></i>
+              <b>{{ '🔒 ' if lock }}{{ lv.puck }}</b>{% if tag %}<small class="pk-disc-tag">{{ tag }}</small>{% endif %}
+              <span class="pk-fill" aria-hidden="true"><i style="width: {{ (n * 100 / 12)|round(1) }}%"></i></span>
+              <small class="pk-disc-n">{% if n_undecided %}<i class="pk-disc-eb" title="{{ n_undecided }} empty box{{ 'es' if n_undecided != 1 }} to bin or keep">{{ n_undecided }}</i>{% endif %}{{ n }}/12</small>
+            </button>
+            {% else %}
+            <div class="pk-disc empty" title="Level {{ lv.level }}: empty"><span class="pk-disc-lv">{{ lv.level }}</span><span class="caption">empty</span></div>
+            {% endif %}
+          {% endfor %}
+        </div>
+        <div class="rack-view">
+          {% for lv in r.stack if lv.puck %}
+          <div class="rack-slide" data-puck="{{ lv.puck }}">
+            {{ puck_svg(lv.puck, lv.contents, nav=true, caption=false) }}
+          </div>
+          {% else %}
+          <p class="caption rack-empty">No pucks in this rack yet.</p>
+          {% endfor %}
+        </div>
+      </div>
+    </section>
+    {% endfor %}
+    <section class="falcon-view" id="falcons" hidden>
+      <header class="rack-head">
+        <h3>🧪 Falcon Tubes</h3>
+        <span class="caption">Boxes not in a puck</span>
+        <span class="grow"></span>
+        <select id="falcon-filter" aria-label="Filter by user">
+          <option value="">All users</option>
+          {% for f in falcons %}<option value="{{ f.falcon }}">User {{ f.falcon }}</option>{% endfor %}
+        </select>
+      </header>
+      {% for f in falcons %}
+      <div class="falcon-group" data-falcon="{{ f.falcon }}">
+        <h4><span class="box-chip" style="background: {{ box_color(f.falcon) }}">{{ f.falcon }}</span>
+          <span class="caption">{{ f.boxes|length }} box{{ 'es' if f.boxes|length != 1 }}</span></h4>
+        <div class="boxes-grid">
+          {% for b in f.boxes %}
+          <div class="box-card falcon-box {{ 'retired' if b.retired }}" data-box="{{ f.falcon }}/{{ b.box }}"
+               title="Box {{ f.falcon }}-{{ b.box }}: drag it into a puck (onto a rack tab, then a puck), or click to see its grids">
+            {{ gridbox(f.falcon, b.box, b.slots) }}
+            <div class="box-card-foot">{% if b.retired %}All Discarded{% elif b.free %}{{ b.free }} Free{% else %}Full{% endif %}</div>
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+      {% else %}
+      <p class="caption">Every box is in a puck. Drop a box from a puck on the 🧪 Falcon Tubes tab to take it out.</p>
+      {% endfor %}
+    </section>
+    <div class="rack-nav">
+      <button type="button" class="icon-btn sm" data-step="-1" aria-label="Previous puck">▲</button>
+      <button type="button" class="icon-btn sm" data-step="1" aria-label="Next puck">▼</button>
+    </div>
+    <aside class="box-panel" id="box-panel" aria-live="polite">
+      <div class="box-panel-hint"><span aria-hidden="true">🧊</span><p>Click a box in the puck to see its grids here.</p>
+        <p class="caption">Drag a box to move it.</p></div>
+    </aside>
+  </div>
+
+</div>
+{% endif %}
+
+{% endblock %}
+{% block scripts %}
+<script>
+// Storage: one rack at a time; one puck of it is brought up (pulled out of the stack and shown from above).
+// Scrolling, the arrow keys, the ▲▼ buttons or a click on a puck pick it; scrolling past the first or last puck
+// of a rack moves to the previous or next rack. A click on a box in the puck shows its grids in the side panel;
+// boxes can be dragged to other positions (swapping with the box there) or onto another puck; ↶ Back undoes.
+// #puck-SA006 opens that puck, #rack-Rack%20A that rack, #falcons the boxes loose in falcon tubes.
+// 🧪 Falcon Tubes (the first tab) shows the boxes not in a puck by falcon tube; they are dragged onto a rack tab,
+// then into a puck, and a box from a puck dropped on that tab goes back into its falcon tube.
+(() => {
+  const stage = document.querySelector('.storage-stage');
+  if (!stage) return;
+  const racks = [...stage.querySelectorAll('.rack-car')];
+  const tabs = [...document.querySelectorAll('.rack-tab[data-rack-i]')];
+  const falconTab = document.getElementById('falcon-tab'), falconView = document.getElementById('falcons');
+  const panel = document.getElementById('box-panel');
+  const discsOf = r => [...racks[r].querySelectorAll('.pk-disc[data-puck]')];
+  let R = -1, I = -1;
+  // 🧪 Falcon Tubes: the boxes not in a puck, instead of a rack
+  const showFalcons = () => {
+    racks.forEach(el => { el.hidden = true; });
+    tabs.forEach(t => { t.classList.remove('on'); t.setAttribute('aria-pressed', false); });
+    falconView.hidden = false; stage.classList.add('falcons-on');
+    falconTab.classList.add('on'); falconTab.setAttribute('aria-pressed', true);
+    R = -1; I = -1;
+  };
+  const show = (r, i, focus) => {
+    if (!racks[r]) return false;
+    if (!falconView.hidden) { falconView.hidden = true; stage.classList.remove('falcons-on'); falconTab.classList.remove('on'); falconTab.setAttribute('aria-pressed', false); }
+    const discs = discsOf(r);
+    i = discs.length ? Math.max(0, Math.min(discs.length - 1, i)) : -1;
+    if (r === R && i === I) return false;
+    if (r !== R) {
+      racks.forEach((el, n) => { el.hidden = n !== r; el.classList.toggle('enter', n === r && R >= 0); });
+      tabs.forEach((t, n) => { t.classList.toggle('on', n === r); t.setAttribute('aria-pressed', n === r); });
+    }
+    R = r; I = i;
+    discs.forEach((d, n) => { d.classList.toggle('on', n === i); d.setAttribute('aria-pressed', n === i); });
+    racks[r].querySelectorAll('.rack-slide').forEach((s, n) => s.classList.toggle('on', n === i));
+    if (focus && discs[i]) discs[i].focus({preventScroll: true});
+    return true;
+  };
+  // one step down (+1) or up (-1): the next puck, or past the end of the rack the neighbouring rack
+  const step = (dir, focus) => {
+    if (R < 0) return false;                       // Falcon Tubes: nothing to step through
+    const n = discsOf(R).length;
+    if (dir > 0 ? I < n - 1 : I > 0) return show(R, I + dir, focus);
+    const r = R + dir;
+    if (r < 0 || r >= racks.length) return false;
+    return show(r, dir > 0 ? 0 : discsOf(r).length - 1, focus);
+  };
+  if (racks.length) show(0, 0); else showFalcons();
+  let last = 0;
+  stage.addEventListener('wheel', e => {
+    if (R < 0 || e.target.closest('.box-panel') || Math.abs(e.deltaY) < 4) return;
+    const dir = e.deltaY > 0 ? 1 : -1;
+    const n = discsOf(R).length;
+    const atEnd = dir > 0 ? I >= n - 1 && R === racks.length - 1 : I <= 0 && R === 0;
+    if (atEnd) return;                                   // nothing further: let the page scroll on
+    e.preventDefault();
+    const now = Date.now();
+    const crossing = dir > 0 ? I >= n - 1 : I <= 0;
+    if (now - last < (crossing ? 450 : 180)) return;     // one puck per notch; a longer pause before the next rack
+    last = now;
+    step(dir);
+  }, {passive: false});
+  document.addEventListener('keydown', e => {
+    const dir = {ArrowDown: 1, ArrowUp: -1}[e.key];
+    if (!dir || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (e.target.closest('input, select, textarea, [contenteditable], dialog')) return;
+    if (step(dir, stage.contains(document.activeElement))) e.preventDefault();
+  });
+  // (delegated: the racks are redrawn after a box move)
+  stage.addEventListener('click', e => {
+    const d = e.target.closest('.pk-disc[data-puck]');
+    if (!d) return;
+    const r = racks.indexOf(d.closest('.rack-car'));
+    show(r, discsOf(r).indexOf(d));
+  });
+  tabs.forEach((t, r) => t.addEventListener('click', () => show(r, 0)));
+  falconTab.addEventListener('click', showFalcons);
+  // filter the falcon tubes by user (delegated: the view is redrawn after a box move)
+  const filterFalcons = () => {
+    const who = document.getElementById('falcon-filter')?.value || '';
+    falconView.querySelectorAll('.falcon-group').forEach(g => { g.hidden = !!who && g.dataset.falcon !== who; });
+  };
+  falconView.addEventListener('change', e => { if (e.target.id === 'falcon-filter') filterFalcons(); });
+  falconView.addEventListener('click', e => {      // a box in a falcon tube: show its grids
+    const b = e.target.closest('.falcon-box');
+    if (b) openBox(b.dataset.box);
+  });
+  stage.querySelectorAll('[data-step]').forEach(b => b.addEventListener('click', () => step(+b.dataset.step)));
+
+  // the box details panel
+  let shown = null;
+  const openBox = async key => {
+    if (!panel || key === shown) return;
+    shown = key;
+    stage.querySelectorAll('.pk-link').forEach(a => a.classList.toggle('picked', a.dataset.box === key));
+    const r = await fetch('{{ url_for("inventory.boxes") }}'.replace(/boxes$/, 'box-card/') + key);
+    if (shown !== key) return;
+    panel.innerHTML = await r.text();
+  };
+  stage.addEventListener('click', e => {
+    const a = e.target.closest('.pk-link[data-box]');
+    if (!a) return;
+    e.preventDefault();
+    openBox(a.dataset.box);
+  });
+
+  // Moving boxes: drag a box onto another position of the puck (an empty one, or another box to swap the two), or
+  // onto a puck in the rack: letting go there takes its first free position, and resting there brings that puck up
+  // so the box can be dragged on into the position wanted. Resting on a rack tab brings up that rack. A plain click still opens the box.
+  // ↶ Back undoes the moves one by one (the box goes back to where it was, swapping again if needed).
+  const moving = {down: null, ghost: null, x: 0, y: 0, dragged: false, noClick: false, hover: null, hoverT: 0};
+  const backBtn = document.getElementById('move-back');
+  let lastMsg = '';
+  const undo = [];
+  const say = (t, err) => { lastMsg = t; window.toast(t, err); };
+  const posOf = el => {                    // {puck, pos, box} of a position element, or of a disc in the rack
+    const fb = el && el.closest('.falcon-box');
+    if (fb) return {puck: null, pos: null, box: fb.dataset.box, loose: true};
+    if (el && el.closest('#falcon-tab, #falcons')) return {tray: true};
+    const g = el && el.closest('.pk-pos');
+    if (g) {
+      const slide = g.closest('.rack-slide');
+      const a = g.closest('.pk-link');
+      return slide && {puck: slide.dataset.puck, pos: +g.dataset.pos, box: a ? a.dataset.box : null};
+    }
+    const d = el && el.closest('.pk-disc[data-puck]');
+    if (!d) return null;
+    const free = stage.querySelector(`.rack-slide[data-puck="${d.dataset.puck}"] .pk-pos.empty`);
+    return {puck: d.dataset.puck, pos: free ? +free.dataset.pos : 0, box: null, disc: true};
+  };
+  const refresh = async () => {
+    const html = await (await fetch(location.pathname)).text();
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const fresh = [...doc.querySelectorAll('.storage-stage .rack-car')];
+    if (fresh.length !== racks.length) { location.reload(); return; }
+    fresh.forEach((f, n) => { racks[n].innerHTML = f.innerHTML; });
+    const who = document.getElementById('falcon-filter')?.value || '';
+    falconView.innerHTML = doc.getElementById('falcons').innerHTML;
+    const sel = document.getElementById('falcon-filter');
+    if (sel && [...sel.options].some(o => o.value === who)) sel.value = who;
+    filterFalcons();
+    falconTab.hidden = doc.getElementById('falcon-tab').hidden;
+    if (R < 0) {                              // the Falcon Tubes view: stay there while it has boxes
+      if (falconTab.hidden && racks.length) show(0, 0); else showFalcons();
+    } else {
+      const r = R, i = I; R = -1; show(r, i);
+      racks[r].classList.remove('enter');
+    }
+    if (shown) { const k = shown; shown = null; openBox(k); }
+  };
+  const send = async (box, puck, pos) => {
+    const [falcon, b] = box.split('/');
+    const body = new URLSearchParams({falcon, box: b, puck, position: pos, swap: '1', quiet: '1'});
+    const r = await fetch('{{ url_for("inventory.store_box") }}', {method: 'POST', body});
+    const j = await r.json().catch(() => ({ok: false, message: 'The move failed.'}));
+    say(j.message, !j.ok);
+    if (j.ok) { try { await refresh(); } catch (_) { location.reload(); } }
+    return j.ok;
+  };
+  const moveTo = async (from, to) => {
+    if (!to || to.loose && from.loose) return;
+    if (to.tray || to.loose) {               // out of its puck, back into its falcon tube
+      if (from.loose) return;
+      to = {puck: '', pos: ''};
+    } else if (to.puck === from.puck && to.pos === from.pos) return;
+    else if (!to.pos) { say(`Puck ${to.puck} is full.`, true); return; }
+    // a puck this person may not use (another lab's, or a lab mate's own): refused before anything is sent
+    const lock = to.puck && stage.querySelector(`.rack-slide[data-puck="${to.puck}"] .puck.locked`);
+    if (lock) { say('🔒 ' + lock.dataset.locked, true); return; }
+    if (await send(from.box, to.puck, to.pos)) {
+      undo.push({box: from.box, puck: from.puck || '', pos: from.pos || ''});
+      backBtn.disabled = false;
+    }
+  };
+  backBtn.addEventListener('click', async () => {
+    const u = undo.pop();
+    backBtn.disabled = true;
+    try {
+      if (u && !await send(u.box, u.puck, u.pos)) undo.push(u);
+      else if (u) say('Undone: ' + lastMsg);
+    } finally { backBtn.disabled = !undo.length; }
+  });
+  const clearDrop = () => document.querySelectorAll('.storage .drop-on, .storage .lifted').forEach(el => el.classList.remove('drop-on', 'lifted'));
+  const endDrag = () => {
+    if (moving.showedTab) { falconTab.hidden = true; moving.showedTab = false; }
+    const down = moving.down, dragged = moving.dragged;
+    clearTimeout(moving.hoverT); moving.hover = null;
+    moving.down = null; moving.dragged = false;
+    moving.ghost?.remove(); moving.ghost = null;
+    stage.classList.remove('dragging');
+    clearDrop();
+    return dragged ? down : null;
+  };
+  const storage = document.getElementById('storage');
+  storage.addEventListener('pointerdown', e => {
+    if (e.button !== 0) return;
+    const p = posOf(e.target);
+    if (!p || p.disc || p.tray || !p.box) return;
+    e.preventDefault();                    // no native link drag or text selection
+    Object.assign(moving, {x: e.clientX, y: e.clientY, dragged: false, down: p, pointer: e.pointerId});
+  });
+  document.addEventListener('pointermove', e => {
+    if (!moving.down) return;
+    if (!moving.dragged) {
+      if (Math.hypot(e.clientX - moving.x, e.clientY - moving.y) < 6) return;
+      moving.dragged = true;
+      if (!moving.down.loose && falconTab.hidden) { falconTab.hidden = false; moving.showedTab = true; }  // a drop target, for now
+      try { stage.setPointerCapture(moving.pointer); } catch (_) { /* not an active pointer */ }
+      stage.classList.add('dragging');
+      moving.ghost = Object.assign(document.createElement('div'), {className: 'move-ghost', textContent: 'Box ' + moving.down.box.replace('/', '-')});
+      document.body.append(moving.ghost);
+    }
+    moving.ghost.style.transform = `translate(${e.clientX + 12}px, ${e.clientY + 12}px)`;
+    clearDrop();
+    stage.querySelector(`.rack-slide[data-puck="${moving.down.puck}"] .pk-pos[data-pos="${moving.down.pos}"]`)?.classList.add('lifted');
+    const under = document.elementFromPoint(e.clientX, e.clientY);
+    const disc = under?.closest('.pk-disc[data-puck]'), tab = under?.closest('.rack-tab[data-rack-i]');
+    (under?.closest('.rack-slide .pk-pos') || disc || tab || (!moving.down.loose && under?.closest('#falcon-tab')))?.classList.add('drop-on');
+    // Resting on a puck in the rack brings it up, so the box can be dragged on into one of its positions (letting go
+    // on the rack puck itself takes its first free position); resting on a rack tab brings up that rack, to rest on
+    // one of its pucks next. The view stays where the drag ended.
+    const over = disc || tab;
+    if (over !== moving.hover) {
+      clearTimeout(moving.hoverT);
+      moving.hover = over;
+      if (over && !over.classList.contains('on')) moving.hoverT = setTimeout(() => {
+        if (!moving.dragged || moving.hover !== over) return;
+        if (disc) show(R, discsOf(R).indexOf(disc));
+        else show(tabs.indexOf(tab), 0);
+      }, 350);
+    }
+  });
+  document.addEventListener('pointercancel', endDrag);
+  document.addEventListener('pointerup', e => {
+    const to = moving.dragged ? posOf(document.elementFromPoint(e.clientX, e.clientY)) : null;
+    const from = endDrag();
+    if (!from) { moving.down = null; return; }
+    moving.noClick = true;                 // the click that ends a drag doesn't open anything
+    setTimeout(() => { moving.noClick = false; }, 0);
+    moveTo(from, to);
+  });
+
+  storage.addEventListener('click', e => { if (moving.noClick) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && moving.down) endDrag(); });
+
+  const fromHash = () => {
+    const h = decodeURIComponent(location.hash.slice(1));
+    if (h === 'falcons' && !falconTab.hidden) { showFalcons(); return; }
+    let m = /^puck-([A-Z]{2}[0-9]{3})$/.exec(h);
+    if (m) {
+      for (let r = 0; r < racks.length; r++) {
+        const i = discsOf(r).findIndex(d => d.dataset.puck === m[1]);
+        if (i >= 0) { show(r, i); stage.scrollIntoView({block: 'center'}); return; }
+      }
+    }
+    m = /^rack-(.+)$/.exec(h);
+    if (m) {
+      const want = decodeURIComponent(m[1]);
+      const r = racks.findIndex(el => el.id && decodeURIComponent(el.id.slice(5)) === want);
+      if (r >= 0) { show(r, 0); stage.scrollIntoView({block: 'center'}); }
+    }
+  };
+  fromHash();
+  window.addEventListener('hashchange', fromHash);
+})();
+</script>
+{% endblock %}

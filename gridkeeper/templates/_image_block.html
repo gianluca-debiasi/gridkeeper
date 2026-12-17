@@ -1,0 +1,33 @@
+{# Image with lowkey replace/delete icons in its corner (click the picture to enlarge), or an upload zone when empty.
+   Expects: path, title, action_url, fields (dict of hidden inputs), ro #}
+{% set dis = 'disabled' if ro else '' %}
+{% if path and img_exists(path) %}
+<div class="img-box">
+  <img class="preview" src="{{ thumb_url(path) }}" loading="lazy" alt="{{ title }}" title="Click to enlarge"
+       data-lightbox="{{ img_url(path) }}" data-orig="{{ orig_url(path) }}" data-title="{{ title }}">
+  {% if not ro %}
+  <div class="img-tools">
+    <form method="post" action="{{ action_url }}" enctype="multipart/form-data" class="icon-form">
+      {% for k, val in fields.items() %}<input type="hidden" name="{{ k }}" value="{{ val }}">{% endfor %}
+      <input type="hidden" name="action" value="upload">
+      <label class="icon-btn" data-drop title="Replace the image (click or drop a file)" aria-label="Replace {{ title }}">⤒
+        <input type="file" name="file" accept="{{ ACCEPT }}" data-autosubmit></label>
+    </form>
+    <form method="post" action="{{ action_url }}" class="icon-form" data-confirm="{{ delete_label|default('Delete Image') }}?">
+      {% for k, val in fields.items() %}<input type="hidden" name="{{ k }}" value="{{ val }}">{% endfor %}
+      <input type="hidden" name="action" value="{{ delete_action|default('delete_image') }}">
+      <button class="icon-btn danger" title="{{ delete_label|default('Delete Image') }}" aria-label="{{ delete_label|default('Delete Image') }}: {{ title }}">✕</button>
+    </form>
+  </div>
+  {% endif %}
+</div>
+{% else %}
+<form method="post" action="{{ action_url }}" enctype="multipart/form-data" class="upload">
+  {% for k, val in fields.items() %}<input type="hidden" name="{{ k }}" value="{{ val }}">{% endfor %}
+  <input type="hidden" name="action" value="upload">
+  <label class="file {{ 'disabled' if ro }}" data-drop>
+    <span>📤 {{ upload_label|default('Upload Image') }} <small title="JPG is kept as-is; PNG, TIFF, MRC and EER are converted to JPG (movies are summed)">(drop or click · saved as JPG)</small></span>
+    <input type="file" name="file" accept="{{ ACCEPT }}" data-autosubmit {{ dis }}>
+  </label>
+</form>
+{% endif %}

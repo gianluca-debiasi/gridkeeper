@@ -1,0 +1,10 @@
+{#
+  "Add" button for one level of the screening tree (an empty hole or exposure; its image is uploaded inside it).
+  Expects: action_url, add_action, fields, add_label, what (e.g. "hole"), ro, small (bool)
+#}
+{% set dis = 'disabled' if ro else '' %}
+<form method="post" action="{{ action_url }}" class="add-row">
+  {% for k, val in fields.items() %}<input type="hidden" name="{{ k }}" value="{{ val }}">{% endfor %}
+  <input type="hidden" name="action" value="{{ add_action }}">
+  <button class="btn {{ 'small' if small }}" title="Add an empty {{ what }}" {{ dis }}>➕ {{ add_label }}</button>
+</form>

@@ -1,0 +1,84 @@
+{% from "_person.html" import chip with context %}
+{% from "_gridbox.html" import gridbox with context %}
+{% from "_puck.html" import puck as puck_svg with context %}
+{% import "_history.html" as hist %}
+{# Inspector: a header that always shows (what the grid is), then tabs: where it is stored (and moving it),
+   screening and data sessions, and its history. The inventory page remembers the last tab. #}
+<div class="card inspect-card">
+  <header class="insp-head">
+    <div class="insp-title">
+      <h3><code>{{ g_.grid_id }}</code></h3>
+      <span class="status-pill" style="--c: {{ STATUS_COLORS.get(g_.status, '#7f8c8d') }}">{{ g_.status }}{% if g_.status == 'Discarded' and g_.discarded_at %} · {{ g_.discarded_at|when(true) }}{% endif %}</span>
+    </div>
+    <p class="insp-sample">{{ g_.sample_name or '—' }}</p>
+    <dl class="insp-facts">
+      <dt>Creator</dt><dd>{{ chip(g_.owner or g_.author) }}</dd>
+      {% if multi_lab() and g_.lab_id %}<dt>Lab</dt><dd>{{ labs()[g_.lab_id].title if g_.lab_id in labs() else '—' }}</dd>{% endif %}
+      <dt>Grid type</dt><dd>{{ p.get('grid_mesh', 'N/A') }}</dd>
+      {% set td = tomo_details(p) %}
+      {% if td %}<dt>Cryo-ET</dt><dd>🌀 {% for label, val in td %}{% if not loop.first %} · <span class="caption">{{ label }}</span> {% endif %}{{ val }}{% endfor %}</dd>{% endif %}
+    </dl>
+    {% with grid=g_, no_discarded=true %}{% include "_grid_dates.html" %}{% endwith %}
+  </header>
+
+  <nav class="insp-tabs" role="tablist" aria-label="Grid details">
+    <span class="insp-line" aria-hidden="true"></span>
+    <button type="button" role="tab" class="insp-tab" data-tab="storage" aria-selected="true"><span class="ti" aria-hidden="true">📍 </span>Storage</button>
+    <button type="button" role="tab" class="insp-tab" data-tab="data" aria-selected="false" title="Screening and data collection"><span class="ti" aria-hidden="true">🔬 </span>Data{% if sessions %} <span class="tab-n">{{ sessions|length }}</span>{% endif %}</button>
+    <button type="button" role="tab" class="insp-tab" data-tab="history" aria-selected="false"><span class="ti" aria-hidden="true">🕘 </span>History{% if n_history %} <span class="tab-n">{{ n_history }}</span>{% endif %}</button>
+  </nav>
+
+  <section class="insp-pane" data-pane="storage" role="tabpanel">
+  {% set moved_note %}↪ <b>Moved.</b> Originally {{ home[0] }}-{{ home[1] }} slot {{ home[2] }} (the ID keeps that name).{% endset %}
+  {% if moved and not can_edit %}<p class="moved-note">{{ moved_note }}</p>{% endif %}
+  {# where it is, in words (the drawings below show it; a grid not in a box has none) #}
+  <p class="loc-line">{% if stored %}<a class="puck-chip" href="{{ url_for('inventory.boxes') }}#puck-{{ stored[0] }}"><i style="background: {{ puck_color(stored[0]) }}"></i>{{ stored[0] }}·{{ stored[1] }}</a> {% endif %}{% if loc %}Box <b>{{ loc[0] }}-{{ loc[1] }}</b>, slot <b>{{ loc[2] }}</b>{% if not stored %} <span class="caption">(loose in falcon tube <code>{{ loc[0] }}</code>)</span>{% endif %}{% else %}not in a box{% endif %}</p>
+  <div class="loc">
+    <div class="loc-figs">
+    {% if stored %}{{ puck_svg(stored[0], puck_contents, loc[0] ~ '-' ~ loc[1], caption=false) }}{% endif %}
+    {% if box is number and slot is number %}
+      {{ gridbox(falcon, box, occupancy.get(box, {}), slot, link=true) }}
+    {% endif %}
+    </div>
+  </div>
+  {% if can_edit %}
+  <div class="move-pair">
+  <details class="expander move-panel" data-grid="{{ g_.grid_id }}" {% if loc %}data-in-box="1"{% endif %}>
+    <summary title="Move {{ g_.grid_id }} to another box or slot">📦 Move Grid{% if moved %} <span class="caption moved-tag" title="Moved from {{ home[0] }}-{{ home[1] }} slot {{ home[2] }}">↪ moved</span>{% endif %}</summary>
+    {% if moved %}<p class="moved-note">{{ moved_note }}</p>{% endif %}
+    <div class="cols-2">
+      <label>Box Owner<select class="mv-falcon">
+        {% for f in falcons %}<option {{ 'selected' if f == falcon }}>{{ f }}</option>{% endfor %}</select></label>
+      <label>Box Number<input class="mv-box" type="number" min="1" step="1" value="{{ box if box is number else 1 }}"></label>
+    </div>
+    <div class="mv-preview"></div>
+    <div class="mv-msg alert error" hidden></div>
+  </details>
+  </div>
+  {% endif %}
+  </section>
+
+  <section class="insp-pane" data-pane="data" role="tabpanel" hidden>
+  <dl class="insp-facts">
+    <dt>Screening</dt><dd>{{ g_.ice_quality or '—' }}</dd>
+    <dt>Notes</dt><dd>{{ g_.notes or 'No text notes saved.' }}</dd>
+  </dl>
+  <p class="insp-sub">Data acquisition sessions</p>
+  {% if sessions %}
+  <table class="simple compact">
+    <thead><tr><th>Dataset ID</th><th>Microscope</th><th>Pixel Size</th><th>Exposures</th><th>Result</th></tr></thead>
+    <tbody>{% for sid, s in sessions.items() %}
+      <tr><td><a href="{{ url_for('acquisition.index', grid=g_.grid_id, session=sid) }}"><code>{{ sid }}</code></a></td>
+          <td>{{ s.get('microscopy_type', '') }}</td><td>{{ s.get('pixel_size', 'N/A') }} Å/px</td><td>{{ s.get('aq_total', '') }}</td>
+          <td title="{{ s.get('outcome', '') }}">{% if s.get('resolution')|float %}<b>{{ '%g'|format(s.resolution|float) }} Å</b>{% else %}{{ s.get('outcome') or '—' }}{% endif %}</td></tr>
+    {% endfor %}</tbody>
+  </table>
+  {% else %}<p class="caption">No dataset sessions yet.</p>{% endif %}
+  </section>
+
+  <section class="insp-pane" data-pane="history" role="tabpanel" hidden>
+  {{ hist.list(history) }}
+  {% if n_history > history|length %}<a href="{{ url_for('inventory.history', grid_id=g_.grid_id) }}">Show all {{ n_history }} entries →</a>
+  {% elif history %}<a href="{{ url_for('inventory.history', grid_id=g_.grid_id) }}">Open history page →</a>{% endif %}
+  </section>
+</div>

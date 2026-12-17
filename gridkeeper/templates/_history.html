@@ -1,0 +1,17 @@
+{% from "_person.html" import chip with context %}
+{% macro list(entries, show_grid=false) %}
+{% if not entries %}<p class="caption">No changes recorded yet.</p>{% else %}
+<ol class="history">{{ items(entries, show_grid) }}</ol>
+{% endif %}
+{% endmacro %}
+
+{% macro items(entries, show_grid=false) %}
+  {% for h in entries %}
+  <li data-id="{{ h.id }}">
+    <time datetime="{{ h.ts }}">{{ h.ts.replace('T', ' ').replace('Z', ' UTC') }}</time>
+    <span class="who">{{ chip(h.user_email, small=true) if h.user_email else 'system' }}</span>
+    {% if show_grid and h.grid_id %}<a href="{{ url_for('inventory.history', grid_id=h.grid_id) }}"><code>{{ h.grid_id }}</code></a>{% endif %}
+    <b>{{ h.action }}</b>{% if h.details %} — <span class="details">{{ h.details }}</span>{% endif %}
+  </li>
+  {% endfor %}
+{% endmacro %}

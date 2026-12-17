@@ -1,0 +1,44 @@
+{#
+  Grid type builder: Film → Hole pattern → Metal → Mesh, composed into one label.
+  Expects: v.grid (dict), catalog, recent (list of {label, grid}), errors, ro, other
+#}
+{% set gt = v.grid %}
+{% set dis = 'disabled' if ro else '' %}
+<div class="grid-builder {{ 'invalid' if 'grid' in errors }}" data-builder data-catalog='{{ catalog|tojson }}' data-other="{{ other }}">
+  <div class="field-label">Grid Type <span class="gb-label" data-gb-label>{{ grid_label(gt) }}</span></div>
+  {% if recent and not ro %}
+  <div class="chips" aria-label="Recently used grid types">
+    <span class="caption">Recent:</span>
+    {% for r in recent %}<button type="button" class="chip" data-grid='{{ r.grid|tojson }}'>{{ r.label }}</button>{% endfor %}
+  </div>
+  {% endif %}
+  <div class="gb-row">
+    <label class="gb-cell">Film
+      <select name="grid_film" {{ dis }}>
+        {% for f in catalog.films %}<option {{ 'selected' if f.name == gt.film }}>{{ f.name }}</option>{% endfor %}
+        {% if gt.film and gt.film != other and gt.film not in catalog.films|map(attribute='name') %}<option selected>{{ gt.film }}</option>{% endif %}
+        <option value="{{ other }}" {{ 'selected' if gt.film == other }}>Other (type it)</option>
+      </select></label>
+    <label class="gb-cell gb-std">Hole Pattern
+      <select name="grid_hole" {{ dis }}>
+        <option value="">—</option>
+        {% for h in catalog.holes %}<option {{ 'selected' if h == gt.hole }}>{{ h }}</option>{% endfor %}
+        {% if gt.hole and gt.hole not in catalog.holes %}<option selected>{{ gt.hole }}</option>{% endif %}
+      </select></label>
+    <label class="gb-cell gb-std">Metal
+      <select name="grid_metal" {{ dis }}>
+        <option value="">—</option>
+        {% for m in catalog.metals %}<option {{ 'selected' if m == gt.metal }}>{{ m }}</option>{% endfor %}
+        {% if gt.metal and gt.metal not in catalog.metals %}<option selected>{{ gt.metal }}</option>{% endif %}
+      </select></label>
+    <label class="gb-cell gb-std">Mesh
+      <select name="grid_mesh" {{ dis }}>
+        <option value="">—</option>
+        {% for m in catalog.meshes %}<option {{ 'selected' if m == gt.mesh }}>{{ m }}</option>{% endfor %}
+        {% if gt.mesh and gt.mesh not in catalog.meshes %}<option selected>{{ gt.mesh }}</option>{% endif %}
+      </select></label>
+  </div>
+  <label class="gb-custom" {% if gt.film != other %}hidden{% endif %}>Describe the Grid
+    <input name="grid_custom" value="{{ gt.custom }}" placeholder="e.g. C-flat 1.2/1.3 Au 300" {{ dis }}></label>
+  {% if 'grid' in errors %}<div class="field-err">⚠️ Choose a hole pattern (or describe the grid under "Other").</div>{% endif %}
+</div>

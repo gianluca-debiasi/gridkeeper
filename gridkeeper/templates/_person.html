@@ -1,0 +1,8 @@
+{# A person shown as their initials, in their box colour; clicking shows their name and email (app.js, #person-pop).
+   key: an email or initials. Someone without an account (deleted) is shown as given. #}
+{% macro chip(key, small=false) %}{% set p = person(key) %}
+{%- if p -%}
+<button type="button" class="person-chip{{ ' sm' if small }}" data-pname="{{ p.name }}" data-pemail="{{ p.email }}"
+        style="background: {{ box_color(p.initials) }}" aria-label="{{ p.initials }}: {{ p.name or p.email }}">{{ p.initials }}</button>
+{%- else -%}<span class="person-gone">{{ key or 'system' }}</span>{%- endif -%}
+{% endmacro %}

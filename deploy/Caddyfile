@@ -1,0 +1,9 @@
+# Caddy in front of GridKeeper: automatic HTTPS certificates from Let's Encrypt.
+# Needs a DNS name pointing at this server and ports 80/443 open.
+# In <data folder>/config.toml set behind_proxy = true and secure_cookies = true, then restart gridkeeper.
+grids.example.org {
+	request_body {
+		max_size 1GB
+	}
+	reverse_proxy 127.0.0.1:8080
+}

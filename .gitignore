@@ -1,0 +1,25 @@
+# Data — never commit (personal data, passwords, large images). Back these up separately.
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.bak
+uploaded_images/
+backups/
+
+# Secrets
+.secret_key
+.env
+
+# Python / tooling
+__pycache__/
+*.pyc
+venv/
+.venv/
+.pytest_cache/
+build/
+dist/
+*.egg-info/
+.env
+dev-data/
+.DS_Store

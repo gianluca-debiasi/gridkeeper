@@ -1,0 +1,27 @@
+# First start: put the first admin in a .env file next to this one (never commit it):
+#   GRIDKEEPER_ADMIN_EMAIL=you@example.org
+#   GRIDKEEPER_ADMIN_INITIALS=AB
+#   GRIDKEEPER_ADMIN_PASSWORD=a-long-password
+# then: docker compose up -d   (the variables are only used while there are no accounts yet)
+# Data (database, images, backups, config.toml) lives in the gridkeeper-data volume.
+services:
+  app:
+    build: .
+    image: gridkeeper
+    restart: unless-stopped
+    ports:
+      - "8080:8080"          # behind a reverse proxy, use "127.0.0.1:8080:8080"
+    volumes:
+      - gridkeeper-data:/data
+    environment:
+      CRYO_IDLE_MINUTES: "120"
+      # First start only: the first admin account (or run `gridkeeper create-admin` in the container).
+      GRIDKEEPER_ADMIN_EMAIL: ${GRIDKEEPER_ADMIN_EMAIL:-}
+      GRIDKEEPER_ADMIN_INITIALS: ${GRIDKEEPER_ADMIN_INITIALS:-}
+      GRIDKEEPER_ADMIN_PASSWORD: ${GRIDKEEPER_ADMIN_PASSWORD:-}
+      # behind an HTTPS reverse proxy:
+      # CRYO_BEHIND_PROXY: "1"
+      # CRYO_SECURE_COOKIES: "1"
+
+volumes:
+  gridkeeper-data:

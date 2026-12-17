@@ -1,0 +1,619 @@
+{% extends "base.html" %}
+{% block sidebar %}{% include "_grid_picker.html" %}{% endblock %}
+{% block content %}
+{% if grid %}
+{% set gid = grid.grid_id %}
+{% set ro = not can_edit %}
+{% set tree_url = url_for('screening.tree_action', grid_id=gid) %}
+{% with page='screening' %}{% include "_grid_header.html" %}{% endwith %}
+
+{% set has_atlas = grid.atlas_path and img_exists(grid.atlas_path) %}
+{% set unplaced = tree.squares|rejectattr('atlas_pos')|list %}
+{# Grid quality on the left (saved as you go), the atlas with its grid squares on the right #}
+{% set ICE_TONE = {'Excellent (Monolayer)': 'ok', 'Good': 'ok', 'Usable': 'mid', 'Too Thick': 'bad', 'Too Thin': 'bad',
+                   'Empty / Damaged': 'bad'} %}
+<div class="cols-screen">
+  <form class="screen-eval" data-autosave="{{ url_for('screening.save_meta', grid_id=gid) }}" data-state="eval-state">
+    <section class="vcard">
+      <h3 class="vcard-h">📊 Grid Evaluation <span class="save-state" id="eval-state" aria-live="polite"></span></h3>
+      <div class="field-label">Ice Quality {% if not ice %}<span class="caption ice-not-yet">· not screened yet</span>{% endif %}</div>
+      <div class="ice-pick" role="radiogroup" aria-label="Ice quality">
+        {% for o in ice_opts %}
+        <label class="{{ ICE_TONE.get(o, 'mid') }}"><input type="radio" name="ice_quality" value="{{ o }}" {{ 'checked' if o == ice }} {{ 'disabled' if ro }}><span>{{ o }}</span></label>
+        {% endfor %}
+      </div>
+      {% if tomo and grid_params(grid).get('tomo_sample') == 'cells' %}
+      <p class="caption">🌀 Cells are often too thick before FIB milling: judge the ice between them.</p>{% endif %}
+      <label>Screening Notes<textarea name="notes" rows="4" placeholder="What you saw: contamination, ice gradient, good areas…" {{ 'disabled' if ro }}>{{ grid.notes or '' }}</textarea></label>
+    </section>
+    {% set main = tomo_fields|rejectattr(4, 'equalto', 'fib')|list %}
+    {% set fib = tomo_fields|selectattr(4, 'equalto', 'fib')|list %}
+    {% macro tsfield(f) %}
+      <label title="{{ f[5] }}">{{ f[1] }}
+      {% if f[2] == 'choice' %}
+        <select name="{{ f[0] }}" {{ 'disabled' if ro }}>{% for o in f[3] %}<option value="{{ o }}" {{ 'selected' if o == ts.get(f[0], '') }}>{{ o or '— Not judged —' }}</option>{% endfor %}</select>
+      {% elif f[2] in ('int', 'float') %}
+        <input name="{{ f[0] }}" type="number" min="0" step="{{ 1 if f[2] == 'int' else 'any' }}" value="{{ ts.get(f[0], '') }}"
+          placeholder="{{ f[5].split('e.g. ')[1].rstrip('.') if 'e.g. ' in f[5] else '' }}" {{ 'disabled' if ro }}>
+      {% else %}
+        <input name="{{ f[0] }}" value="{{ ts.get(f[0], '') }}" placeholder="{{ f[5].split('e.g. ')[1].rstrip('.') if 'e.g. ' in f[5] else '' }}" {{ 'disabled' if ro }}>
+      {% endif %}</label>
+    {% endmacro %}
+    {% if main %}
+    <section class="vcard">
+      <h3 class="vcard-h">🌀 Cryo-ET</h3>
+      <div class="{{ ('cols-' ~ (main|length if main|length < 4 else 3)) if main|length > 1 }} tight">{% for f in main %}{{ tsfield(f) }}{% endfor %}</div>
+    </section>
+    {% endif %}
+    {% if fib %}
+    <section class="vcard">
+      <h3 class="vcard-h">✂️ FIB Milling</h3>
+      <div class="cols-3 tight">{% for f in fib %}{{ tsfield(f) }}{% endfor %}</div>
+    </section>
+    {% endif %}
+  </form>
+
+  <section class="vcard atlas-card">
+    {# Workflow: upload the atlas -> mark the screened grid squares on it -> click a marker to open that square's
+       images (reference image, holes, exposures) in a pop-up. #}
+    <h3 class="vcard-h">🗺️ Grid Atlas</h3>
+    {% if has_atlas %}
+    {% set shape = tree.atlas_marker %}
+    {% set atlas_url = url_for('screening.atlas', grid_id=gid) %}
+    <div class="atlas-map" id="atlas-map" data-url="{{ tree_url }}">
+      <div class="atlas-toolbar">
+        {% if not ro %}<button type="button" class="btn small primary" id="atlas-add" aria-pressed="false" data-off="➕ Add Grid Squares" data-on="✓ Done Adding">➕ Add Grid Squares</button>{% endif %}
+        <span class="caption">{{ tree.squares|length - unplaced|length }} grid square{{ 's' if tree.squares|length - unplaced|length != 1 }}</span>
+        <span class="grow"></span>
+        {% if not ro %}
+        {% if tree.squares|length > unplaced|length %}
+        <button type="button" class="icon-btn expand" id="atlas-edit" aria-pressed="false"
+                title="Edit the squares: drag to move, corner handles to rotate and resize" aria-label="Edit the grid squares">✎<span class="lbl">Edit mode</span></button>
+        {% endif %}
+        <form method="post" action="{{ atlas_url }}" enctype="multipart/form-data" class="icon-form">
+          <label class="icon-btn" data-drop title="Replace the atlas image (click or drop a file)" aria-label="Replace the atlas image">⤒
+            <input type="file" name="file" accept="{{ ACCEPT }}" data-autosubmit></label>
+        </form>
+        <form method="post" action="{{ atlas_url }}" class="icon-form" data-confirm-ok="Delete Atlas"
+              data-confirm="Delete the atlas image? The grid squares and their images stay; their positions are kept for a new atlas.">
+          <input type="hidden" name="action" value="delete">
+          <button class="icon-btn danger" title="Delete the atlas image" aria-label="Delete the atlas image">✕</button>
+        </form>
+        {% endif %}
+      </div>
+      <div class="atlas-view" id="atlas-view">
+      <div class="atlas-frame" style="--sq: {{ shape.size }}; --rot: {{ shape.angle }}deg"
+           data-size="{{ shape.size }}" data-angle="{{ shape.angle }}">
+        <img src="{{ thumb_url(grid.atlas_path) }}" alt="Screening Atlas" data-lightbox="{{ img_url(grid.atlas_path) }}"
+             data-orig="{{ orig_url(grid.atlas_path) }}" data-title="Screening Atlas">
+        {% for sq in tree.squares if sq.atlas_pos %}
+        <button type="button" class="atlas-mark" data-s="{{ tree.squares.index(sq) }}" data-sq="{{ sq.square_id }}"
+                aria-label="Open {{ sq.square_id }}"
+                style="left: {{ (sq.atlas_pos.x * 100)|round(2) }}%; top: {{ (sq.atlas_pos.y * 100)|round(2) }}%">
+          <span class="num">{{ sq.square_id.split(' ')[-1] }}</span>
+          {%- if not ro %}<span class="handle rot" title="Drag to rotate all outlines (Shift: 15° steps)"></span>
+          <span class="handle size" title="Drag to resize all grid square outlines"></span>
+          <span class="handle del" title="Delete {{ sq.square_id }}" aria-label="Delete {{ sq.square_id }}"></span>{% endif -%}
+        </button>
+        {% endfor %}
+      </div>
+      </div>
+      <div class="atlas-hint" id="atlas-hint" hidden>
+        <span id="atlas-hint-text"></span>
+        <button type="button" class="btn small" id="atlas-done">Done</button>
+      </div>
+      <p class="caption" id="atlas-caption">{% if tree.squares %}Click a square to open its images{% if not ro %}; ✎ moves, rotates and
+        resizes the squares{% endif %}. {% endif %}Click the atlas itself to enlarge it.</p>
+    </div>
+    {% elif not tree.squares %}
+    <div class="alert info">Start by uploading the grid atlas. Then mark the grid squares you screened on it and add their images.</div>
+    {% endif %}
+    {% if not has_atlas %}
+    {% with path=None, title="Screening Atlas", action_url=url_for('screening.atlas', grid_id=gid),
+            fields={}, upload_label='Upload Screening Atlas' %}
+      {% include "_image_block.html" %}
+    {% endwith %}
+    {% endif %}
+
+    {% if unplaced %}
+    <div class="unplaced">
+      <h4>Grid Squares Not on the Atlas</h4>
+      <p class="caption">{{ 'Open one to add its images, or use "📍 Place on Atlas" in it.' if has_atlas else 'Upload an atlas to place them on it.' }}</p>
+      <div class="unplaced-list">
+        {% for sq in unplaced %}
+        <button type="button" class="btn small" data-open="{{ tree.squares.index(sq) }}">🟩 {{ sq.square_id }}</button>
+        {% endfor %}
+      </div>
+    </div>
+    {% endif %}
+  </section>
+</div>
+
+{# One grid square at a time, in a pop-up. The panels live in #sq-store and move into the dialog when opened. #}
+<dialog id="sq-dlg" class="sq-dlg" aria-labelledby="sq-dlg-title">
+  <div class="sq-dlg-head">
+    <button type="button" class="icon-btn" id="sq-prev" aria-label="Previous grid square" title="Previous (←)">‹</button>
+    <h3 id="sq-dlg-title"></h3>
+    <button type="button" class="icon-btn" id="sq-next" aria-label="Next grid square" title="Next (→)">›</button>
+    <span class="grow"></span>
+    {% if has_atlas and not ro %}<button type="button" class="icon-btn expand" id="sq-move">📍<span class="lbl">Place on Atlas</span></button>{% endif %}
+    {% if not ro %}<button type="button" class="icon-btn danger" id="sq-del" title="Delete this grid square" aria-label="Delete this grid square">🗑</button>{% endif %}
+    <button type="button" class="x" id="sq-close" aria-label="Close">×</button>
+  </div>
+  <div class="sq-dlg-body" id="sq-dlg-body"></div>
+</dialog>
+{# One image cell in the pop-up: the picture (click to enlarge) with ⤒ replace / ✕ delete in its corner,
+   or a drop zone while empty. #}
+{% macro slot(path, title, caption, fields, url, ro, upload_label, delete_label='Delete Image') %}
+<div class="slot">
+  {% if path and img_exists(path) %}
+  <img src="{{ thumb_url(path) }}" loading="lazy" alt="{{ title }}" title="Click to enlarge"
+       data-lightbox="{{ img_url(path) }}" data-orig="{{ orig_url(path) }}" data-title="{{ title }}">
+  <span class="slot-cap">{{ caption }}</span>
+  {% if not ro %}
+  <div class="img-tools">
+    <form method="post" action="{{ url }}" enctype="multipart/form-data" class="icon-form">
+      {% for k, val in fields.items() %}<input type="hidden" name="{{ k }}" value="{{ val }}">{% endfor %}
+      <input type="hidden" name="action" value="upload">
+      <label class="icon-btn" data-drop title="Replace the image (click or drop a file)" aria-label="Replace {{ title }}">⤒
+        <input type="file" name="file" accept="{{ ACCEPT }}" data-autosubmit></label>
+    </form>
+    <form method="post" action="{{ url }}" class="icon-form" data-confirm="{{ delete_label }}?">
+      {% for k, val in fields.items() %}<input type="hidden" name="{{ k }}" value="{{ val }}">{% endfor %}
+      <input type="hidden" name="action" value="delete_image">
+      <button class="icon-btn danger" title="{{ delete_label }}" aria-label="{{ delete_label }}: {{ title }}">✕</button>
+    </form>
+  </div>
+  {% endif %}
+  {% elif ro %}
+  <div class="slot-empty">No {{ caption|lower }} image</div>
+  {% else %}
+  <form method="post" action="{{ url }}" enctype="multipart/form-data" class="slot-drop">
+    {% for k, val in fields.items() %}<input type="hidden" name="{{ k }}" value="{{ val }}">{% endfor %}
+    <input type="hidden" name="action" value="upload">
+    <label class="file" data-drop>
+      <span>📤 {{ upload_label }}<small>drop or click</small></span>
+      <input type="file" name="file" accept="{{ ACCEPT }}" data-autosubmit>
+    </label>
+  </form>
+  {% endif %}
+</div>
+{% endmacro %}
+<div id="sq-store" hidden>
+  {% for sq in tree.squares %}{% set s = loop.index0 %}
+  <div class="sq-panel" data-s="{{ s }}" data-name="{{ sq.square_id }}" data-placed="{{ 1 if sq.atlas_pos else 0 }}">
+    <form method="post" action="{{ tree_url }}" class="sq-del-form" hidden
+          data-confirm="Delete {{ sq.square_id }} with all its holes and images? This can't be undone." data-confirm-ok="Delete Grid Square">
+      <input type="hidden" name="action" value="remove_square"><input type="hidden" name="s" value="{{ s }}"><input type="hidden" name="sq" value="{{ sq.square_id }}">
+    </form>
+    {# Quadrants: the grid square first, then one per hole (its eucentric height image + acquisitions), then "add holes". #}
+    <div class="quads">
+      <section class="quad">
+        <div class="quad-head"><b>🟩 Grid Square</b></div>
+        <div class="quad-body">
+          {{ slot(sq.square_path, sq.square_id, 'Grid square', {'s': s, 'sq': sq.square_id}, tree_url, ro, 'Upload the grid square image') }}
+        </div>
+      </section>
+      {% for hole in sq.holes %}{% set h = loop.index0 %}
+      {% set ns = namespace(exps=[]) %}
+      {% for x in hole.exposures if x.exposure_path and img_exists(x.exposure_path) %}{% set ns.exps = ns.exps + [x] %}{% endfor %}
+      {% set exps = ns.exps %}
+      <section class="quad">
+        <div class="quad-head">
+          <b>🕳️ Hole {{ hole.hole_id }}</b>
+          <span class="caption">{{ exps|length }} acquisition{{ 's' if exps|length != 1 }}</span>
+          <span class="grow"></span>
+          {% if not ro %}
+          <form method="post" action="{{ tree_url }}" enctype="multipart/form-data" class="icon-form">
+            <input type="hidden" name="action" value="bulk_exposures"><input type="hidden" name="s" value="{{ s }}"><input type="hidden" name="h" value="{{ h }}">
+            <input type="hidden" name="sq" value="{{ sq.square_id }}"><input type="hidden" name="hole" value="{{ hole.hole_id }}">
+            <label class="icon-btn expand {{ 'open' if not exps }}" data-drop
+                   title="Add acquisition images (several at once; click or drop files)" aria-label="Add acquisition images to hole {{ hole.hole_id }}">＋<span class="lbl">Acquisitions</span>
+              <input type="file" name="file" accept="{{ ACCEPT }}" multiple data-autosubmit></label>
+          </form>
+          <form method="post" action="{{ tree_url }}" class="icon-form" data-confirm="Remove hole {{ hole.hole_id }} and its images from {{ sq.square_id }}? This can't be undone." data-confirm-ok="Remove hole">
+            <input type="hidden" name="action" value="remove_hole"><input type="hidden" name="s" value="{{ s }}"><input type="hidden" name="h" value="{{ h }}">
+            <input type="hidden" name="sq" value="{{ sq.square_id }}"><input type="hidden" name="hole" value="{{ hole.hole_id }}">
+            <button class="icon-btn sm danger" title="Remove hole {{ hole.hole_id }}" aria-label="Remove hole {{ hole.hole_id }}">🗑</button>
+          </form>
+          {% endif %}
+        </div>
+        <div class="quad-body {{ '' if not exps else ('split' if exps|length <= 3 else 'split many') }}">
+          {{ slot(hole.hole_path, sq.square_id ~ ' - Hole ' ~ hole.hole_id ~ ' Eucentric Map', 'Hole/Eucentric',
+                  {'s': s, 'h': h, 'sq': sq.square_id, 'hole': hole.hole_id}, tree_url, ro, 'Upload the hole/eucentric height image') }}
+          {% for exp in exps %}
+          {{ slot(exp.exposure_path, sq.square_id ~ ' - Hole ' ~ hole.hole_id ~ ' ' ~ exp.exposure_id, exp.exposure_id,
+                  {'s': s, 'h': h, 'e': hole.exposures.index(exp), 'sq': sq.square_id, 'hole': hole.hole_id, 'exp': exp.exposure_id}, tree_url, ro, '', 'Delete this acquisition') }}
+          {% endfor %}
+        </div>
+      </section>
+      {% endfor %}
+      {% if not ro %}
+      <section class="quad quad-add">
+        <form method="post" action="{{ tree_url }}" enctype="multipart/form-data" class="slot-drop">
+          <input type="hidden" name="action" value="bulk_holes"><input type="hidden" name="s" value="{{ s }}"><input type="hidden" name="sq" value="{{ sq.square_id }}">
+          <label class="file" data-drop>
+            <span>🕳️ Add holes<small title="Each eucentric height image becomes a new hole. JPG is kept as-is; PNG, TIFF, MRC and EER are converted to JPG (movies are summed)">drop or click hole/eucentric height images · several at once</small></span>
+            <input type="file" name="file" accept="{{ ACCEPT }}" multiple data-autosubmit>
+          </label>
+        </form>
+      </section>
+      {% endif %}
+    </div>
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
+{% endblock %}
+{% block scripts %}
+{% if grid %}
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const map = $('atlas-map'), dlg = $('sq-dlg'), body = $('sq-dlg-body'), store = $('sq-store');
+  const panels = [...store.children];
+  const SCROLL = 'sq-scroll:' + location.pathname;
+  const pageUrl = sq => { const u = new URL(location.href); u.searchParams.set('grid', {{ grid.grid_id|tojson }});
+    if (sq === undefined) u.searchParams.delete('sq'); else u.searchParams.set('sq', sq); return u.toString(); };
+
+  // ---- the grid square pop-up
+  let cur = -1;
+  function openSq(i) {
+    const p = panels[i]; if (!p) return;
+    if (cur >= 0 && panels[cur] !== p) store.append(panels[cur]);
+    cur = i;
+    body.replaceChildren(p);
+    $('sq-dlg-title').textContent = '🟩 ' + p.dataset.name;
+    $('sq-prev').disabled = i === 0; $('sq-next').disabled = i === panels.length - 1;
+    const mv = $('sq-move');
+    if (mv) {  // unplaced squares spell out "Place on Atlas"; placed ones keep a plain 📍
+      const placed = p.dataset.placed === '1';
+      mv.classList.toggle('open', !placed);
+      mv.title = placed ? 'Move this grid square on the atlas' : 'Place this grid square on the atlas';
+      mv.setAttribute('aria-label', mv.title);
+    }
+    map?.querySelectorAll('.atlas-mark').forEach(m => m.classList.toggle('active', m.dataset.s === String(i)));
+    if (!dlg.open) dlg.showModal();
+    body.scrollTop = 0;
+  }
+  dlg.addEventListener('close', () => {
+    if (cur >= 0) store.append(panels[cur]);
+    cur = -1;
+    map?.querySelectorAll('.atlas-mark.active').forEach(m => m.classList.remove('active'));
+    history.replaceState(null, '', pageUrl());
+  });
+  $('sq-close').addEventListener('click', () => dlg.close());
+  $('sq-del')?.addEventListener('click', () => body.querySelector('.sq-del-form')?.requestSubmit());
+  $('sq-prev').addEventListener('click', () => openSq(cur - 1));
+  $('sq-next').addEventListener('click', () => openSq(cur + 1));
+  dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); });  // backdrop
+  dlg.addEventListener('keydown', e => {
+    if (e.target.closest('input, textarea, select') || e.altKey || e.ctrlKey || e.metaKey) return;
+    if (e.key === 'ArrowLeft' && cur > 0) { e.preventDefault(); openSq(cur - 1); }
+    if (e.key === 'ArrowRight' && cur < panels.length - 1) { e.preventDefault(); openSq(cur + 1); }
+  });
+  // An upload or change inside the pop-up reloads the page; reopen the pop-up where it was.
+  // Uploads submit straight from the file picker or a drop (no "submit" event), so remember the scroll on those
+  // too; a submit stopped by a cancelled confirm leaves nothing behind once the pop-up closes.
+  const keepScroll = e => {
+    if (dlg.contains(e.target)) try { sessionStorage.setItem(SCROLL, String(body.scrollTop)); } catch (_) {}
+  };
+  document.addEventListener('submit', keepScroll, true);
+  document.addEventListener('change', e => { if (e.target.matches?.('input[type=file]')) keepScroll(e); }, true);
+  document.addEventListener('drop', e => { if (e.target.closest?.('label[data-drop]')) keepScroll(e); }, true);
+  dlg.addEventListener('close', () => { try { sessionStorage.removeItem(SCROLL); } catch (_) {} });
+  document.querySelectorAll('[data-open]').forEach(b => b.addEventListener('click', () => openSq(+b.dataset.open)));
+
+  // ---- hover card: a grid square's image and its first exposure, plus how many more images it has
+  const PREVIEW = [
+    {%- for p in previews %}
+    {sq: {{ (thumb_url(p.square) if p.square else none)|tojson }}, sq_label: {{ p.sq_label|tojson }}, exp: {{ (thumb_url(p.exposure) if p.exposure else none)|tojson }},
+     label: {{ p.exp_label|tojson }}, more: {{ p.more }}},
+    {%- endfor %}
+  ];
+  const peek = document.createElement('div');
+  peek.className = 'sq-peek'; peek.hidden = true; peek.setAttribute('role', 'tooltip');
+  document.body.append(peek);
+  const busy = () => dlg.open || !!document.querySelector('.atlas-map.placing, .atlas-map.editing');
+  const figure = (src, caption, empty) => {
+    const f = document.createElement('figure');
+    if (src) { const im = new Image(); im.src = src; im.alt = caption; f.append(im); }
+    else { const d = document.createElement('div'); d.className = 'sq-peek-empty'; d.textContent = empty; f.append(d); }
+    const c = document.createElement('figcaption'); c.textContent = caption; f.append(c);
+    return f;
+  };
+  function showPeek(el, s) {
+    const p = PREVIEW[s];
+    if (!p || busy()) return;
+    const head = document.createElement('div');
+    head.className = 'sq-peek-head'; head.textContent = panels[s].dataset.name;
+    const imgs = document.createElement('div');
+    imgs.className = 'sq-peek-imgs';
+    imgs.append(figure(p.sq, p.sq_label || 'Hole', 'No hole image yet'),
+                figure(p.exp, p.exp ? `First exposure (${p.label})` : 'First exposure', 'No exposure image yet'));
+    const foot = document.createElement('div');
+    foot.className = 'sq-peek-foot';
+    foot.textContent = p.more ? `+${p.more} more image${p.more === 1 ? '' : 's'} · click to open` : 'Click to open';
+    if (p.more) foot.classList.add('more');
+    peek.replaceChildren(head, imgs, foot);
+    peek.hidden = false;
+    const r = el.getBoundingClientRect(), w = peek.offsetWidth, h = peek.offsetHeight, gap = 12;
+    let x = r.right + gap;
+    if (x + w > innerWidth - 8) x = r.left - gap - w;
+    if (x < 8) x = Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width / 2 - w / 2));
+    const y = Math.max(8, Math.min(innerHeight - h - 8, r.top + r.height / 2 - h / 2));
+    peek.style.left = x + 'px'; peek.style.top = y + 'px';
+  }
+  const hidePeek = () => { peek.hidden = true; };
+  document.querySelectorAll('.atlas-mark[data-s], [data-open]').forEach(el => {
+    const s = +(el.dataset.s ?? el.dataset.open);
+    el.addEventListener('mouseenter', () => showPeek(el, s));
+    el.addEventListener('focus', () => showPeek(el, s));
+    ['mouseleave', 'blur', 'pointerdown'].forEach(t => el.addEventListener(t, hidePeek));
+  });
+  dlg.addEventListener('close', hidePeek);
+  window.addEventListener('scroll', hidePeek, {passive: true});
+  const reopen = {{ open_sq|tojson }};
+  const resumeEdit = new URL(location.href).searchParams.get('edit') === '1';  // back from deleting a square
+  if (reopen >= 0 && panels[reopen]) {
+    openSq(reopen);
+    try { const y = sessionStorage.getItem(SCROLL); sessionStorage.removeItem(SCROLL); if (y) body.scrollTop = +y; } catch (_) {}
+  }
+
+  if (!map) return;
+  // ---- modes: "add" drops a new grid square per click, "move" re-places one square, "edit" lets you drag the
+  // squares around and rotate/resize the outlines with their corner handles.
+  const frame = map.querySelector('.atlas-frame'), img = frame.querySelector('img'), view = $('atlas-view');
+  let mode = null, moving = -1, added = 0;
+  const HINTS = {add: 'Click the atlas on each grid square you screened, then ✓ Done Adding.',
+                 edit: 'Drag a square to move it; its corner handles rotate ↻ and resize all outlines, ✕ deletes it (or select it and press Delete). Scroll to zoom, drag the atlas to pan.'};
+  function startMode(m, s = -1) {
+    if (mode) stopMode();
+    mode = m; moving = s; added = 0;
+    map.classList.toggle('placing', m !== 'edit'); map.classList.toggle('editing', m === 'edit');
+    $('atlas-edit')?.setAttribute('aria-pressed', String(m === 'edit'));
+    $('atlas-hint-text').textContent = HINTS[m] || `Click the atlas where ${panels[s].dataset.name} is.`;
+    $('atlas-done').textContent = m === 'move' ? 'Cancel' : 'Done';
+    $('atlas-done').hidden = m === 'add';  // adding ends with the same button that started it
+    const add = $('atlas-add');
+    if (add) { add.textContent = m === 'add' ? add.dataset.on : add.dataset.off; add.setAttribute('aria-pressed', String(m === 'add')); }
+    $('atlas-hint').hidden = false;
+    map.scrollIntoView({block: 'nearest', behavior: 'smooth'});
+  }
+  function stopMode() {
+    const wasAdding = mode === 'add' && added;
+    if (mode === 'edit') { zoom.z = 1; zoom.tx = zoom.ty = 0; applyZoom(); }
+    mode = null; map.classList.remove('placing', 'editing'); $('atlas-hint').hidden = true;
+    $('atlas-edit')?.setAttribute('aria-pressed', 'false');
+    const add = $('atlas-add');
+    if (add) { add.textContent = add.dataset.off; add.setAttribute('aria-pressed', 'false'); }
+    // reload so the new squares get their pop-ups, once the last clicks have been saved
+    if (wasAdding) queue.then(() => { location.href = pageUrl(); });
+  }
+  $('atlas-add')?.addEventListener('click', () => mode === 'add' ? stopMode() : startMode('add'));
+  $('atlas-edit')?.addEventListener('click', () => mode === 'edit' ? stopMode() : startMode('edit'));
+  $('atlas-done').addEventListener('click', stopMode);
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && mode && !dlg.open) stopMode(); });
+  $('sq-move')?.addEventListener('click', () => { const s = cur; dlg.close(); startMode('move', s); });
+
+  // Saves go out one at a time, in order: quick clicks while adding squares queue up instead of racing.
+  let queue = Promise.resolve();
+  function post(fields) {
+    const send = async () => {
+      const b = new FormData();
+      Object.entries(fields).forEach(([k, v]) => b.append(k, v));
+      const r = await fetch(map.dataset.url, {method: 'POST', body: b});
+      if (r.status === 409) {  // changed elsewhere meanwhile: show the current state
+        const j = await r.json().catch(() => ({}));
+        toast(j.error || 'This page was out of date; reloading.', true);
+        setTimeout(() => location.reload(), 1500);
+        throw new Error('stale');
+      }
+      if (!r.ok) throw new Error(await r.text());
+      return r.json();
+    };
+    const p = queue.then(send, send);
+    queue = p.catch(() => {});
+    return p;
+  }
+  // ---- edit mode zoom: the wheel zooms around the pointer, dragging the atlas pans. The outlines live inside the
+  // zoomed frame, so they keep their place on the image; their borders, labels and handles stay the same size.
+  const zoom = {z: 1, tx: 0, ty: 0};
+  function applyZoom() {
+    const w = view.clientWidth, h = view.clientHeight;
+    zoom.tx = Math.min(0, Math.max(w - w * zoom.z, zoom.tx));
+    zoom.ty = Math.min(0, Math.max(h - h * zoom.z, zoom.ty));
+    frame.style.transform = zoom.z === 1 ? '' : `translate(${zoom.tx}px, ${zoom.ty}px) scale(${zoom.z})`;
+    frame.style.setProperty('--z', zoom.z);
+    map.classList.toggle('zoomed', zoom.z > 1);
+    if (zoom.z > 1.5 && !img.dataset.full) { img.dataset.full = '1'; img.src = img.dataset.lightbox; }  // sharper
+  }
+  view.addEventListener('wheel', e => {
+    if (mode !== 'edit') return;
+    e.preventDefault();
+    const r = view.getBoundingClientRect(), cx = e.clientX - r.left, cy = e.clientY - r.top;
+    const z = Math.min(12, Math.max(1, zoom.z * Math.exp(-e.deltaY * (e.ctrlKey ? .01 : .002))));
+    zoom.tx = cx - (cx - zoom.tx) * z / zoom.z; zoom.ty = cy - (cy - zoom.ty) * z / zoom.z; zoom.z = z;
+    applyZoom();
+  }, {passive: false});
+
+  // ---- edit mode pinch zoom (touch): two fingers zoom around their midpoint and pan as they move
+  const fingers = new Map();
+  let pinch = null;
+  const mid = () => { const [a, b] = [...fingers.values()]; return {x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.hypot(a.x - b.x, a.y - b.y) || 1}; };
+  view.addEventListener('pointerdown', e => {
+    if (mode !== 'edit' || e.pointerType !== 'touch') return;
+    fingers.set(e.pointerId, {x: e.clientX, y: e.clientY});
+    if (fingers.size !== 2) return;
+    if (drag) {  // a second finger turns a drag into a pinch: undo what the first finger started
+      if (drag.kind === 'move') { drag.m.style.left = drag.left; drag.m.style.top = drag.top; }
+      drag.m?.classList.remove('dragged'); frame.classList.remove('dragging'); readout.hidden = true;
+      drag = null; justDragged = true;
+    }
+    pinch = {...mid(), z: zoom.z, tx: zoom.tx, ty: zoom.ty};
+  }, true);
+  view.addEventListener('pointermove', e => {
+    if (!fingers.has(e.pointerId)) return;
+    fingers.set(e.pointerId, {x: e.clientX, y: e.clientY});
+    if (!pinch || fingers.size !== 2) return;
+    const m = mid(), r = view.getBoundingClientRect(), cx = pinch.x - r.left, cy = pinch.y - r.top;
+    const z = Math.min(12, Math.max(1, pinch.z * m.d / pinch.d));
+    zoom.tx = cx - (cx - pinch.tx) * z / pinch.z + (m.x - pinch.x);
+    zoom.ty = cy - (cy - pinch.ty) * z / pinch.z + (m.y - pinch.y);
+    zoom.z = z;
+    applyZoom();
+  }, true);
+  ['pointerup', 'pointercancel'].forEach(t => view.addEventListener(t, e => {
+    fingers.delete(e.pointerId);
+    if (fingers.size < 2) pinch = null;
+  }, true));
+
+  // ---- edit mode dragging: a square's body moves it; its corner handles set the size and angle that all
+  // outlines on this grid's atlas share.
+  let drag = null, justDragged = false;
+  const readout = document.createElement('div');
+  readout.className = 'atlas-angle'; readout.hidden = true; view.append(readout);
+  // Touch screens have no hover: the first tap on a square selects it (showing its handles), the next opens it.
+  let tapType = 'mouse', wasPicked = false;
+  // ---- edit mode delete: the ✕ handle, or Delete/Backspace on the selected square
+  async function deleteSquare(m) {
+    const name = m.dataset.sq;
+    if (!await askConfirm(`Delete ${name} with all its holes and images? This can't be undone.`, 'Delete Grid Square')) return;
+    try { await post({action: 'remove_square', s: m.dataset.s, sq: name}); }
+    catch (_) { toast(`Could not delete ${name}.`, true); return; }
+    // the other squares' positions in the list changed: reload, and come back in edit mode
+    const u = new URL(pageUrl()); u.searchParams.set('edit', '1'); location.href = u.toString();
+  }
+  frame.addEventListener('click', e => {
+    const del = e.target.closest('.handle.del');
+    if (!del || mode !== 'edit') return;
+    e.stopPropagation(); e.preventDefault();
+    deleteSquare(del.closest('.atlas-mark'));
+  }, true);
+  document.addEventListener('keydown', e => {
+    if (mode !== 'edit' || dlg.open || !['Delete', 'Backspace'].includes(e.key)) return;
+    if (e.target.closest?.('input, textarea, select, [contenteditable]')) return;
+    const m = frame.querySelector('.atlas-mark.picked');
+    if (m) { e.preventDefault(); deleteSquare(m); }
+  });
+  frame.addEventListener('pointerdown', e => {
+    if (mode !== 'edit' || e.button !== 0) return;
+    if (e.target.closest('.handle.del')) return;  // a click, handled above
+    const m = e.target.closest('.atlas-mark');
+    e.preventDefault();
+    tapType = e.pointerType; wasPicked = !!m?.classList.contains('picked');
+    frame.querySelectorAll('.atlas-mark.picked').forEach(x => x !== m && x.classList.remove('picked'));
+    m?.classList.add('picked');
+    if (!m) {  // the atlas itself: pan when zoomed in
+      if (zoom.z > 1) {
+        drag = {kind: 'pan', x0: e.clientX, y0: e.clientY, tx: zoom.tx, ty: zoom.ty, moved: false};
+        frame.setPointerCapture(e.pointerId); frame.classList.add('dragging');
+      }
+      return;
+    }
+    const h = e.target.closest('.handle'), r = m.getBoundingClientRect(), fr = frame.getBoundingClientRect();
+    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    drag = h ? {kind: h.classList.contains('rot') ? 'rot' : 'size', m, cx, cy,
+                size: +frame.dataset.size, angle: +frame.dataset.angle}
+             : {kind: 'move', m, x0: e.clientX, y0: e.clientY, moved: false, left: m.style.left, top: m.style.top,
+                offX: e.clientX - cx, offY: e.clientY - cy, x: (cx - fr.left) / fr.width, y: (cy - fr.top) / fr.height};
+    (h || m).setPointerCapture(e.pointerId);
+    frame.classList.add('dragging'); m.classList.add('dragged');
+  });
+  frame.addEventListener('pointermove', e => {
+    if (!drag) return;
+    const fr = frame.getBoundingClientRect();
+    if (drag.kind === 'pan') {
+      drag.moved = drag.moved || Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) > 3;
+      zoom.tx = drag.tx + e.clientX - drag.x0; zoom.ty = drag.ty + e.clientY - drag.y0; applyZoom();
+      return;
+    }
+    if (drag.kind === 'move') {
+      if (!drag.moved && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) < 4) return;  // still a click
+      drag.moved = true;
+      drag.x = Math.min(1, Math.max(0, (e.clientX - drag.offX - fr.left) / fr.width));
+      drag.y = Math.min(1, Math.max(0, (e.clientY - drag.offY - fr.top) / fr.height));
+      drag.m.style.left = (drag.x * 100) + '%'; drag.m.style.top = (drag.y * 100) + '%';
+      return;
+    }
+    const dx = e.clientX - drag.cx, dy = e.clientY - drag.cy;
+    if (drag.kind === 'rot') {  // the handle sits on the top-right corner, 45° above the outline's x axis
+      let a = Math.atan2(dy, dx) * 180 / Math.PI + 45;
+      a = ((a + 180) % 360 + 360) % 360 - 180;
+      a = e.shiftKey ? Math.round(a / 15) * 15 : Math.round(a);
+      drag.angle = a; frame.style.setProperty('--rot', a + 'deg');
+      readout.textContent = a + '°';
+    } else {  // bottom-right corner: half a diagonal from the centre
+      drag.size = Math.min(.5, Math.max(.005, Math.hypot(dx, dy) * Math.SQRT2 / fr.width));
+      frame.style.setProperty('--sq', drag.size);
+      readout.textContent = Math.round(drag.size * img.naturalWidth) + ' px';
+    }
+    const vr = view.getBoundingClientRect();
+    readout.style.left = (e.clientX - vr.left) + 'px'; readout.style.top = (e.clientY - vr.top - 14) + 'px';
+    readout.hidden = false;
+  });
+  async function endDrag() {
+    if (!drag) return;
+    const d = drag; drag = null;
+    frame.classList.remove('dragging'); d.m?.classList.remove('dragged'); readout.hidden = true;
+    if (d.kind === 'pan') { if (d.moved) justDragged = true; return; }
+    if (d.kind === 'move') {
+      if (!d.moved) return;  // a plain click opens the square
+      justDragged = true;
+      try { await post({action: 'set_pos', s: d.m.dataset.s, sq: d.m.dataset.sq || '', x: d.x.toFixed(4), y: d.y.toFixed(4)}); }
+      catch (_) { d.m.style.left = d.left; d.m.style.top = d.top; toast('Could not save the position.', true); }
+      return;
+    }
+    justDragged = true;
+    const size = d.size.toFixed(4), angle = d.angle.toFixed(1);
+    if (size === (+frame.dataset.size).toFixed(4) && angle === (+frame.dataset.angle).toFixed(1)) return;
+    try { await post({action: 'set_shape', size, angle}); }
+    catch (_) {
+      frame.style.setProperty('--sq', frame.dataset.size); frame.style.setProperty('--rot', frame.dataset.angle + 'deg');
+      toast('Could not save the outline.', true); return;
+    }
+    frame.dataset.size = size; frame.dataset.angle = angle;
+  }
+  frame.addEventListener('pointerup', endDrag);
+  frame.addEventListener('pointercancel', endDrag);
+
+  frame.addEventListener('click', async e => {
+    if (justDragged) { justDragged = false; e.stopPropagation(); return; }  // the end of a drag
+    if (!mode || mode === 'edit') {
+      const m = e.target.closest('.atlas-mark');
+      if (m && mode === 'edit' && tapType === 'touch' && !wasPicked) return;  // first tap only selects it
+      if (m) openSq(+m.dataset.s);
+      else if (mode === 'edit') e.stopPropagation();  // editing: a stray click doesn't enlarge the atlas
+      return;  // otherwise a click on the atlas itself opens the lightbox
+    }
+    e.stopPropagation();  // placing: don't open the lightbox
+    const r = img.getBoundingClientRect();
+    const x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
+    if (x < 0 || x > 1 || y < 0 || y > 1) return;
+    const pos = {x: x.toFixed(4), y: y.toFixed(4)};
+    if (mode === 'move') {
+      const s = moving;
+      try { await post({action: 'set_pos', s, sq: panels[s]?.dataset.name || '', ...pos}); } catch (_) { toast('Could not save the position.', true); return; }
+      location.href = pageUrl(s);
+      return;
+    }
+    let d;
+    try { d = await post({action: 'add_square_at', ...pos}); } catch (_) { toast('Could not add the grid square.', true); return; }
+    added++;
+    const m = document.createElement('button');
+    m.type = 'button'; m.className = 'atlas-mark new'; m.dataset.s = d.s; m.dataset.sq = d.square_id;
+    m.setAttribute('aria-label', d.square_id);
+    const num = document.createElement('span');
+    num.className = 'num'; num.textContent = d.square_id.split(' ').pop(); m.append(num);
+    m.style.left = (x * 100) + '%'; m.style.top = (y * 100) + '%';
+    frame.append(m);
+    toast(`${d.square_id} added`);
+  });
+  if (resumeEdit && $('atlas-edit')) {
+    history.replaceState(null, '', pageUrl());  // drop ?edit=1 so a reload doesn't re-enter edit mode
+    startMode('edit');
+  }
+})();
+</script>
+{% endif %}
+{% endblock %}
