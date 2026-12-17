@@ -113,7 +113,7 @@ def test_the_form_starts_blank(app, alice, screened):
     assert re.search(rf'value="{re.escape(e1)}" data-square="Grid Square 1"\s+data-first="1"', form)
     assert re.search(rf'value="{re.escape(sq1)}" data-square="Grid Square 1"\s+data-sqimg="1"', form)
     # SPA grids are asked for micrographs, not tilt series; frames per movie follow from the dose, so aren't asked
-    assert "Micrographs to Aim For" in form and "tilt_step" not in form and "Frames per Movie" not in form
+    assert "Exposures to Take" in form and "tilt_step" not in form and "Frames per Movie" not in form
     assert '<select name="microscope"><option value="">—</option><option>200 kV (Glacios)</option><option>300 kV (Krios)</option></select>' in form
     assert '<select name="file_type"><option value="">—</option><option>EER</option><option>TIFF</option></select>' in form
     # the atlas zooms and pans, and new squares are added on it
@@ -123,12 +123,12 @@ def test_the_form_starts_blank(app, alice, screened):
 def test_settings_are_copied_from_another_dataset(app, alice, screened):
     add_session(app, 4242, "AL-1-2", {"magnification": 165000, "pixel_size": 0.73, "dose": 50.0, "frames": 0,
                                       "defocus": "-0.8,-1.2", "aq_per_hole": 4, "aq_total": 9000, "file_type": "TIFF",
-                                      "microscopy_type": "Krios 300kV", "tilt_step": 3.0})
+                                      "microscopy_type": "Krios 300kV", "tilt_step": 3.0, "tilt_angle": 30.0})
     r = alice.get(f"/screening/{G}/handoff/dataset?id=4242")
     assert r.status_code == 200
     assert r.get_json() == {"ok": True, "grid": "AL-1-2", "settings": {
         "microscope": "300 kV (Krios)", "magnification": 165000, "pixel_size": 0.73, "dose": 50.0, "file_type": "TIFF",
-        "defocus": "-0.8,-1.2", "aq_per_hole": 4}}            # not frames per movie, nor how many were collected
+        "defocus": "-0.8,-1.2", "stage_tilt": 30.0, "aq_per_hole": 4}}  # not frames per movie, nor how many were collected
     # an MRC dataset or an unknown microscope: those two aren't copied
     add_session(app, 4243, "AL-1-2", {"magnification": 105000, "file_type": "MRC", "microscopy_type": "Talos Arctica"})
     assert alice.get(f"/screening/{G}/handoff/dataset?id=4243").get_json()["settings"] == {"magnification": 105000}
@@ -144,7 +144,7 @@ def test_settings_are_copied_from_another_dataset(app, alice, screened):
 def test_the_pdf_has_the_request_atlas_and_images(app, alice, screened, helvetica):
     sq1, e1, sq2 = paths(screened)
     form = {"microscope": "300 kV (Krios)", "magnification": "130000", "pixel_size": "0.95", "dose": "50", "frames": "40",
-            "file_type": "EER", "defocus": "-0.8, -1.0, -1.2", "aq_per_hole": "4", "target": "6000", "ice": "Medium",
+            "file_type": "EER", "defocus": "-0.8, -1.0, -1.2", "stage_tilt": "-30", "aq_per_hole": "4", "target": "6000", "ice": ["Thin", "Medium", "Slushy"],
             "ice_notes": "thinnest near the centres", "squares": ["Grid Square 2", "Grid Square 9"],
             "new_sq": ["0.5,0.5", "0.52,0.47", "2,0.5", "x,y", "0.1"],
             "images": [sq1, e1, "uploaded_images/BO-1-1/not-mine.jpg"], "atlas": "1",
@@ -159,11 +159,12 @@ def test_the_pdf_has_the_request_atlas_and_images(app, alice, screened, helvetic
     assert data.startswith(b"%PDF")
     text = pdf_text(data)
     for want in ("Collection Request", G, "300 kV (Krios)", "130 000", "0.95 ", "-0.8, -1, -1.2", "6000",
-                 "N1, N2 (orange on the atlas)", "Grid Square 2 (magenta on the atlas)", "Medium",
+                 "N1, N2 (orange on the atlas)", "Grid Square 2 (magenta on the atlas)", "Medium or Thin",
                  "thinnest near the centres", "Stop at 6000 micrographs.", "Save to /data/smith", "Grid Atlas",
                  "Close-Up", "Screening Images", "Grid Square 1 ", "Hole H1 ", "Exp 1", "Where the Grid Is"):
         assert want in text, want
     # who asks by name, then email; the grid by its ID, not its grid box
+    assert "Stage Tilt -30" in text
     assert "Alice Smith (alice@lab.test)" in text and "Grid ID" in text and "Grid Box" not in text
     assert "Grid Square 9" not in text
     assert "Frames" not in text
@@ -179,12 +180,13 @@ def test_the_pdf_has_the_request_atlas_and_images(app, alice, screened, helvetic
 
 def test_bad_numbers_are_left_out_and_no_atlas_or_images_is_fine(app, alice, screened, helvetica):
     r = alice.post(f"/screening/{G}/handoff", data={"magnification": "-5", "pixel_size": "nan", "target": "lots",
-                                                     "ice": "Crunchy", "file_type": "MRC", "microscope": "Talos"})
+                                                     "ice": "Crunchy", "file_type": "MRC", "microscope": "Talos",
+                                                     "stage_tilt": "120"})
     assert r.status_code == 200
     data = r.get_data()
     text = pdf_text(data)
     assert "Grid Atlas" not in text and "Screening Images" not in text and "Any suitable squares" in text
-    assert "None given." in text and "Crunchy" not in text and "MRC" not in text and "Talos" not in text
+    assert "None given." in text and "Stage Tilt" not in text and "Crunchy" not in text and "MRC" not in text and "Talos" not in text
     assert len(re.findall(rb"/Type /Page\b", data)) == 1
     # an odd number of images leaves the last row half empty
     one = alice.post(f"/screening/{G}/handoff", data={"images": [paths(screened)[0]]})
@@ -251,3 +253,15 @@ def test_defocus_text_is_kept_as_typed():
     from gridkeeper import handoff
     assert handoff.fmt_setting("defocus", "-0.8 -1.0;-1.2") == "-0.8, -1, -1.2 µm"
     assert handoff.fmt_setting("defocus", "-3 to -1 (0.3 increments)") == "-3 to -1 (0.3 increments) µm"
+
+
+def test_stage_tilt_takes_zero_and_negative_angles(app, screened):
+    from gridkeeper import handoff
+    from werkzeug.datastructures import MultiDict
+    with app.test_request_context():
+        grid = {"grid_id": G, "parameters": "{}"}
+        tree = {"squares": []}
+        get = lambda v: handoff.parse(MultiDict({"stage_tilt": v}), grid, tree)["settings"].get("stage_tilt")
+        assert get("0") == 0 and get("-35.5") == -35.5 and get("90") == 90
+        assert get("91") is None and get("-91") is None and get("tilted") is None and get("") is None
+    assert handoff.fmt_setting("stage_tilt", 0.0) == "0°" and handoff.fmt_setting("stage_tilt", -30.0) == "-30°"

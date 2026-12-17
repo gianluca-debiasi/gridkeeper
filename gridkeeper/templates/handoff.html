@@ -33,6 +33,8 @@
             {% elif f[1] == 'text' %}
             <input name="{{ k }}" maxlength="200"
                    placeholder="{{ 'e.g. -0.8, -1.0, -1.2, -1.4' if k == 'defocus' else 'e.g. -60 to +60' if k == 'tilt_range' else '' }}">
+            {% elif f[1] == 'angle' %}
+            <input name="{{ k }}" type="number" min="-90" max="90" step="any" placeholder="e.g. 0 or 30">
             {% else %}
             <input name="{{ k }}" type="number" min="0" step="{{ 1 if f[1] == 'int' else 'any' }}">
             {% endif %}
@@ -44,9 +46,9 @@
       <section class="vcard">
         <div class="ho-card-h">
           <h3 class="vcard-h">🧊 Ice to Target</h3>
-          <div class="ice-pick ho-ice" role="radiogroup" aria-label="Ice to target">
+          <div class="ice-pick ho-ice" role="group" aria-label="Ice to target (any of them)" title="Pick one or more">
             {% for o in ice_opts %}
-            <label><input type="radio" name="ice" value="{{ o }}"><span>{{ o }}</span></label>
+            <label><input type="checkbox" name="ice" value="{{ o }}"><span>{{ o }}</span></label>
             {% endfor %}
           </div>
         </div>
@@ -345,12 +347,6 @@
     addBtn.setAttribute("aria-pressed", adding);
     addBtn.textContent = adding ? addBtn.dataset.on : addBtn.dataset.off;
     view.classList.toggle("adding", adding);
-  });
-
-  // ---- ice: one choice, or none (click the chosen one again to clear it)
-  form.querySelectorAll("input[name=ice]").forEach(r => {
-    r.addEventListener("pointerdown", () => { r.dataset.was = r.checked; });
-    r.addEventListener("click", () => { if (r.dataset.was === "true") r.checked = false; r.dataset.was = r.checked; });
   });
 
   // ---- copy the settings of another dataset

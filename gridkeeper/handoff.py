@@ -18,17 +18,19 @@ SETTINGS = {
     "dose": ("Total Dose", "float", "e⁻/Å²"),
     "file_type": ("File Type", "choice", ""),
     "defocus": ("Defocus List", "text", "µm"),
+    "stage_tilt": ("Stage Tilt", "angle", "°"),  # -90..90; 0 (untilted) is a value too
     "aq_per_hole": ("Exposures per Hole", "int", ""),
-    "target": ("Micrographs to Aim For", "int", ""),
+    "target": ("Exposures to Take", "int", ""),
     "tilt_range": ("Tilt Range", "text", "°"),
     "tilt_step": ("Tilt Step", "float", "°"),
     "tilt_scheme": ("Tilt Scheme", "choice", ""),
     "dose_per_tilt": ("Dose per Tilt", "float", "e⁻/Å²"),
 }
-SPA_KEYS = ["microscope", "magnification", "pixel_size", "dose", "file_type", "defocus", "aq_per_hole", "target"]
+SPA_KEYS = ["microscope", "magnification", "pixel_size", "dose", "file_type", "defocus", "stage_tilt", "aq_per_hole",
+            "target"]
 TOMO_KEYS = ["microscope", "magnification", "pixel_size", "file_type", "defocus", "tilt_range", "tilt_step",
              "tilt_scheme", "dose_per_tilt", "target"]
-SESSION_KEY = {"microscope": "microscopy_type"}  # a setting's name in a dataset, where it differs
+SESSION_KEY = {"microscope": "microscopy_type", "stage_tilt": "tilt_angle"}  # a setting's name in a dataset, where it differs
 # the choices (frames per movie isn't asked: it follows from the dose and the exposure)
 CHOICES = {"microscope": ["200 kV (Glacios)", "300 kV (Krios)"], "file_type": ["EER", "TIFF"],
            "tilt_scheme": [x for x in core.TILT_SCHEMES if x]}
@@ -43,7 +45,7 @@ def choice(key, raw):
         return next((c for c in CHOICES[key] if c == raw or c.split(" (")[1].rstrip(")").lower() in low
                      or c.split(" ")[0] + "kv" in low.replace(" ", "")), None)
     return raw if raw in CHOICES[key] else None
-TARGET_LABEL = {"spa": "Micrographs to Aim For", "tomo": "Tilt Series to Aim For"}
+TARGET_LABEL = {"spa": "Exposures to Take", "tomo": "Tilt Series to Take"}
 ICE = ["Thick", "Medium", "Thin"]
 MAX_TEXT, MAX_NOTES, MAX_NEW = 200, 4000, 200
 
@@ -94,7 +96,7 @@ def defaults(grid, tree):
         if im["square"] not in seen:
             images.append(im["path"])
             seen.add(im["square"])
-    return {"settings": {k: None for k in setting_keys(grid)}, "ice": "", "ice_notes": "", "squares": [], "new": [],
+    return {"settings": {k: None for k in setting_keys(grid)}, "ice": [], "ice_notes": "", "squares": [], "new": [],
             "images": images, "atlas": True, "notes": ""}
 
 
@@ -152,6 +154,9 @@ def parse(form, grid, tree):
         elif kind == "float":
             val = core.to_float(raw, None) if raw else None
             val = val if val is None or (math.isfinite(val) and val >= 0) else None
+        elif kind == "angle":
+            val = core.to_float(raw, None) if raw else None
+            val = val if val is None or (math.isfinite(val) and -90 <= val <= 90) else None
         elif kind == "choice":
             val = choice(key, raw) or ""
         else:
@@ -162,7 +167,7 @@ def parse(form, grid, tree):
     paths = [im["path"] for im in tree_images(tree)]
     picked_im = set(form.getlist("images"))
     return {
-        "settings": settings, "ice": form.get("ice") if form.get("ice") in ICE else "",
+        "settings": settings, "ice": [x for x in ICE if x in form.getlist("ice")],  # any of them, in order
         "ice_notes": _text(form.get("ice_notes"), MAX_NOTES),
         "squares": [s for s in sq_ids if s in picked_sq], "new": _new_squares(form),
         "images": [p for p in paths if p in picked_im],
@@ -204,7 +209,7 @@ def fmt_setting(key, val):
         return str(val) if "°" in str(val) else f"{val}°"
     elif isinstance(val, float):
         val = f"{val:g}"
-    return f"{val} {unit}".strip()
+    return f"{val}{unit}" if unit == "°" else f"{val} {unit}".strip()
 
 
 # ------------------------------------------------------------------ atlas drawing
@@ -423,7 +428,7 @@ def build_pdf(grid, tree, req):
         ("New grid squares", f"{new} (orange on the atlas)" if new else ""),
         ("Screened grid squares", f"{', '.join(req['squares'])} (magenta on the atlas)" if req["squares"] else ""),
         ("Grid squares", "" if new or req["squares"] else "Any suitable squares"),
-        ("Ice to target", req["ice"]), ("About the ice", req["ice_notes"]),
+        ("Ice to target", " or ".join(filter(None, [", ".join(req["ice"][:-1]), *req["ice"][-1:]]))), ("About the ice", req["ice_notes"]),
     ]))
     if req["notes"]:
         section("Instructions", Paragraph(multiline(req["notes"]), st["v"]))
